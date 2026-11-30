@@ -96,11 +96,11 @@ python3 hixl_benchmark.py --remote
 
 | Variable | Purpose |
 |---|---|
-| `ASCEND_RT_VISIBLE_DEVICES` | Device selection when `--device` is not specified |
+| `ASCEND_RT_VISIBLE_DEVICES` | Sets visible devices and their order; `--device` uses ACL user device IDs within this range. The tool preserves this variable unchanged. |
 | `ASCEND_LOCAL_COMM_RES` | Passed through as the hixl Initialize LocalCommRes option; when its version is not `1.3`, `BufferPool=0:0` is appended; export `HCCL_INTRA_ROCE_ENABLE=1` yourself if RoCE loopback is needed |
 | `ASCEND_GLOBAL_RESOURCE_CONFIG` | Used as the hixl Initialize GlobalResourceConfig option; takes priority over the `--transport` derived value |
 
-Priority: `--device` overrides `ASCEND_RT_VISIBLE_DEVICES` (when specified, the variable is overwritten and logical ids are used internally); `ASCEND_GLOBAL_RESOURCE_CONFIG` overrides `--transport`.
+Priority: `ASCEND_GLOBAL_RESOURCE_CONFIG` overrides `--transport`.
 
 ```bash
 # Select devices

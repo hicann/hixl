@@ -96,11 +96,11 @@ python3 hixl_benchmark.py --remote
 
 | 环境变量 | 用途 |
 |---|---|
-| `ASCEND_RT_VISIBLE_DEVICES` | `--device` 未指定时的 device 选择 |
+| `ASCEND_RT_VISIBLE_DEVICES` | 设置可见设备范围及编号顺序；`--device` 使用该范围内的 ACL 用户卡号，工具不修改此环境变量 |
 | `ASCEND_LOCAL_COMM_RES` | 原样透传为 hixl Initialize 的 LocalCommRes option；当其 version 不为 `1.3` 时自动附加 `BufferPool=0:0`；如需 RoCE 环路请自行 `export HCCL_INTRA_ROCE_ENABLE=1` |
 | `ASCEND_GLOBAL_RESOURCE_CONFIG` | 作为 hixl Initialize 的 GlobalResourceConfig option，优先于 `--transport` 推导值 |
 
-优先级：`--device` 高于 `ASCEND_RT_VISIBLE_DEVICES`（指定时会覆盖该环境变量并在内部使用逻辑编号）；`ASCEND_GLOBAL_RESOURCE_CONFIG` 高于 `--transport`。
+优先级：`ASCEND_GLOBAL_RESOURCE_CONFIG` 高于 `--transport`。
 
 ```bash
 # 指定使用的卡

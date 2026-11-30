@@ -39,6 +39,7 @@ MAX_ENGINE_PORT = 65535 - COORD_PORT_OFFSET
 COORD_CONNECT_TIMEOUT_S = 60.0
 COORD_ACCEPT_TIMEOUT_S = 300.0
 COORD_SESSION_TIMEOUT_S = 1800.0
+COORD_CLEANUP_TIMEOUT_S = 60.0
 BYTES_PER_KIB = 1024
 BYTES_PER_MIB = 1024 * BYTES_PER_KIB
 BYTES_PER_GIB = 1024 * BYTES_PER_MIB
@@ -80,6 +81,7 @@ OPTION_BUFFER_POOL = "BufferPool"
 
 COORD_MSG_VERIFY_REQUEST = 1
 COORD_MSG_DONE = 2
+COORD_MSG_CLEANUP_DONE = 3
 COORD_INFO_FORMAT = "!QH"  # buffer address + engine string length
 COORD_VERIFY_FORMAT = "!BQBB"
 
@@ -128,7 +130,6 @@ class RunConfig:
         self.initiator_device = 0
         self.initiator_engine = "127.0.0.1:0"
         self.device_display = "0 -> 1"
-        self.visible_devices = None
 
 
 class Options:
@@ -144,8 +145,8 @@ class Options:
             "--device",
             metavar="LIST",
             default=None,
-            help="comma-separated device ids: 0,1 for local mode, 0 for server/client; "
-            "overrides ASCEND_RT_VISIBLE_DEVICES",
+            help="ACL user device ids: two for local mode, one for server/client; "
+            "passed unchanged without modifying ASCEND_RT_VISIBLE_DEVICES",
         )
         parser.add_argument(
             "--direction",
@@ -253,23 +254,7 @@ class Options:
             mode = "client"
         else:
             mode = "local"
-        spawn_device = None
-        if args.device is not None:
-            expected_count = 2 if mode == "local" else 1
-            mode_name = "local" if expected_count == 2 else "server/client"
-            devices = cls._parse_device_list(args.device, expected_count, mode_name)
-            config.visible_devices = devices
-            config.initiator_device = 0
-            config.target_device = 1 if expected_count == 2 else 0
-            config.device_display = " -> ".join(str(item) for item in devices)
-            if expected_count == 2:
-                spawn_device = devices[1]
-        else:
-            config.initiator_device = 0
-            config.target_device = 1 if mode == "local" else 0
-            config.device_display = "0 -> 1" if mode == "local" else "0"
-            if mode == "local":
-                spawn_device = cls._local_spawn_device()
+        cls._resolve_devices(args.device, mode, config)
 
         if mode == "server":
             config.mode = mode
@@ -284,7 +269,7 @@ class Options:
             config.mode = mode
             config.target_host = "127.0.0.1"
             config.target_coord_port = DEFAULT_ENGINE_PORT + COORD_PORT_OFFSET
-            config.spawn_device = spawn_device
+            config.spawn_device = config.target_device
         return config
 
     @staticmethod
@@ -459,18 +444,19 @@ class Options:
             )
         return devices
 
-    @staticmethod
-    def _local_spawn_device():
-        """Resolve the physical device id the local-mode server child should bind."""
-        env_value = os.environ.get("ASCEND_RT_VISIBLE_DEVICES", "")
-        devices = []
-        for item in env_value.split(","):
-            item = item.strip()
-            if item.isdigit():
-                devices.append(int(item))
-        if len(devices) >= 2:
-            return devices[1]
-        return 1
+    @classmethod
+    def _resolve_devices(cls, device_arg, mode, config):
+        """Pass selected ACL user device ids through without changing visibility."""
+        count = 2 if mode == "local" else 1
+        devices = (
+            cls._parse_device_list(device_arg, count, mode)
+            if device_arg is not None else [0, 1][:count]
+        )
+        if len(set(devices)) != len(devices):
+            fail("Invalid --device: local mode requires two distinct devices")
+        config.initiator_device = devices[0]
+        config.target_device = devices[-1]
+        config.device_display = " -> ".join(str(d) for d in devices)
 
     @staticmethod
     def _resolve_transport(value):
@@ -571,6 +557,13 @@ class CoordServer:
                 continue
             fail(f"Coordination channel received unexpected message:{code}")
 
+    @staticmethod
+    def send_cleanup_done(conn):
+        try:
+            conn.sendall(bytes([COORD_MSG_CLEANUP_DONE]))
+        except OSError as exc:
+            fail(f"Call api:socket.sendall failed, ret:{exc}, param:cleanup confirmation")
+
     def close(self):
         self._server.close()
 
@@ -617,9 +610,30 @@ class CoordClient:
 
     def send_done(self):
         try:
+            self._sock.settimeout(COORD_CLEANUP_TIMEOUT_S)
             self._sock.sendall(bytes([COORD_MSG_DONE]))
         except OSError as exc:
-            fail(f"Call api:socket.sendall failed, ret:{exc}, param:done message")
+            LOG.error(
+                "Call api:socket.sendall failed, ret:%s, param:done message, timeout:%.0fs",
+                exc, COORD_CLEANUP_TIMEOUT_S,
+            )
+            return False
+        return True
+
+    def wait_cleanup_done(self):
+        try:
+            self._sock.settimeout(COORD_CLEANUP_TIMEOUT_S)
+            message = _recv_exact(self._sock, 1)
+        except (OSError, ConnectionError) as exc:
+            LOG.error(
+                "Call api:socket.recv failed, ret:%s, param:cleanup confirmation, timeout:%.0fs",
+                exc, COORD_CLEANUP_TIMEOUT_S,
+            )
+            return False
+        if message[0] != COORD_MSG_CLEANUP_DONE:
+            LOG.error("Unexpected cleanup confirmation:%d", message[0])
+            return False
+        return True
 
     def close(self):
         self._sock.close()

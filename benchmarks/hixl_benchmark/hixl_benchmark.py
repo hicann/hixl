@@ -76,6 +76,7 @@ LOG = logging.getLogger("hixl_benchmark")
 
 CONNECT_TIMEOUT_MS = 60000
 TRANSFER_TIMEOUT_MS = 60000
+TARGET_EXIT_TIMEOUT_S = 10
 
 SERVER_FILL_PATTERN = ord("S")
 CLIENT_FILL_PATTERN = ord("C")
@@ -520,6 +521,7 @@ def run_target(config):
 
             coord.serve(conn, on_verify)
             LOG.info("Target received done, cleaning up")
+        coord.send_cleanup_done(conn)
     finally:
         if conn is not None:
             conn.close()
@@ -615,7 +617,7 @@ def transfer(session, config, remote_addr):
     return results, mismatch
 
 
-def run_initiator(config):
+def run_initiator(config, target_proc=None):
     acl_setup(config.initiator_device)
     with EngineSession(config, target_side=False) as session:
         buffer = session.alloc()
@@ -649,9 +651,7 @@ def run_initiator(config):
                 if not ok:
                     mismatch = (offset, expected, actual)
             session.disconnect()
-            coord.send_done()
             verify_ok = mismatch is None
-            Report.render(config, results, verify_ok)
             if not verify_ok:
                 offset, expected, actual = mismatch
                 LOG.error(
@@ -661,9 +661,41 @@ def run_initiator(config):
                     expected,
                     actual,
                 )
+            cleanup_ok = coord.send_done()
+            if cleanup_ok:
+                cleanup_ok = coord.wait_cleanup_done()
         finally:
             coord.close()
-    return 0 if verify_ok else 1
+    target_ok = True if target_proc is None else wait_target_exit(target_proc)
+    Report.render(config, results, verify_ok)
+    return 0 if verify_ok and cleanup_ok and target_ok else 1
+
+
+def stop_target(proc):
+    for action, stop in (("terminate", proc.terminate), ("kill", proc.kill)):
+        try:
+            stop()
+        except OSError as exc:
+            LOG.error("Call api:subprocess.%s failed, ret:%s", action, exc)
+        try:
+            proc.wait(timeout=TARGET_EXIT_TIMEOUT_S)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+    LOG.error("Target subprocess did not exit after kill, timeout:%ds", TARGET_EXIT_TIMEOUT_S)
+
+
+def wait_target_exit(proc):
+    try:
+        target_code = proc.wait(timeout=TARGET_EXIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        LOG.error("Target subprocess exit timed out, timeout:%ds", TARGET_EXIT_TIMEOUT_S)
+        stop_target(proc)
+        return False
+    if target_code != 0:
+        LOG.error("Target subprocess exited with code:%d", target_code)
+        return False
+    return True
 
 
 def run_local(config):
@@ -680,20 +712,11 @@ def run_local(config):
     LOG.info("Spawning server subprocess, cmd:%s", " ".join(command))
     proc = subprocess.Popen(command)
     try:
-        exit_code = run_initiator(config)
+        exit_code = run_initiator(config, target_proc=proc)
     except BaseException:
         if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
+            stop_target(proc)
         raise
-    target_code = proc.wait()
-    if target_code != 0:
-        LOG.error("Target subprocess exited with code:%d", target_code)
-        return 1
     return exit_code
 
 
@@ -702,10 +725,6 @@ def main():
     setup_logging()
     args = Options.parse_args(sys.argv[1:])
     config = Options.resolve(args)
-    if config.visible_devices is not None:
-        os.environ["ASCEND_RT_VISIBLE_DEVICES"] = ",".join(
-            str(item) for item in config.visible_devices
-        )
     acl = load_acl()
     if config.mode == "server":
         return run_target(config)
