@@ -217,6 +217,35 @@ std::pair<hixl::Status, int32_t> HixlPy::GetCapability(hixl::FeatureType feature
   return {ret, value};
 }
 
+std::pair<hixl::Status, std::string> HixlPy::ExportLocalMD() {
+  std::string md;
+  std::shared_lock<std::shared_mutex> lock(mutex_);
+  if (!initialized_ || hixl_engine_ == nullptr) {
+    return {hixl::FAILED, md};
+  }
+  hixl::AscendString ascend_md;
+  hixl::Status ret = hixl_engine_->ExportLocalMD(ascend_md);
+  if (ret == hixl::SUCCESS) {
+    md = ascend_md.GetString();
+  }
+  return {ret, md};
+}
+
+std::pair<hixl::Status, std::string> HixlPy::ImportRemoteMD(const std::string &md) {
+  std::string remote_engine;
+  std::shared_lock<std::shared_mutex> lock(mutex_);
+  if (!initialized_ || hixl_engine_ == nullptr) {
+    return {hixl::FAILED, remote_engine};
+  }
+  hixl::AscendString ascend_md(md.c_str());
+  hixl::AscendString ascend_remote;
+  hixl::Status ret = hixl_engine_->ImportRemoteMD(ascend_md, ascend_remote);
+  if (ret == hixl::SUCCESS) {
+    remote_engine = ascend_remote.GetString();
+  }
+  return {ret, remote_engine};
+}
+
 static void RegisterConstants(py::module_ &m) {
   m.attr("SUCCESS") = py::int_(hixl::SUCCESS);
   m.attr("PARAM_INVALID") = py::int_(hixl::PARAM_INVALID);
@@ -347,7 +376,9 @@ static void RegisterHixlEngine(py::module_ &m) {
            py::call_guard<py::gil_scoped_release>())
       .def("send_notify", &HixlPy::SendNotify, py::arg("remote_engine"), py::arg("notify"),
            py::arg("timeout_in_millis") = kDefaultTimeoutMs, py::call_guard<py::gil_scoped_release>())
-      .def("get_notifies", &HixlPy::GetNotifies, py::call_guard<py::gil_scoped_release>());
+      .def("get_notifies", &HixlPy::GetNotifies, py::call_guard<py::gil_scoped_release>())
+      .def("export_local_md", &HixlPy::ExportLocalMD, py::call_guard<py::gil_scoped_release>())
+      .def("import_remote_md", &HixlPy::ImportRemoteMD, py::arg("md"), py::call_guard<py::gil_scoped_release>());
 
   m.def("get_capability", &HixlPy::GetCapability, py::call_guard<py::gil_scoped_release>());
 }

@@ -56,7 +56,8 @@ Status ClientManager::StartHeartbeat() {
 Status ClientManager::CreateClient(const ClientConfig &config, ClientPtr &client_ptr) const {
   std::string ip;
   int32_t port = 0;
-  HIXL_CHK_STATUS_RET(ParseListenInfo(config.remote_engine, ip, port), "Failed to parse ip, remote_engine:%s",
+  HIXL_CHK_STATUS_RET(ParseListenInfo(config.server_addr, ip, port),
+                      "Failed to parse ip, dial_addr:%s, remote_engine:%s", config.server_addr.c_str(),
                       config.remote_engine.c_str());
   {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -465,6 +466,31 @@ bool ClientManager::IsEmpty() const {
   return clients_.empty();
 }
 
+Status ClientManager::RegisterMem(const MemHandleInfo &mem_info) {
+  std::map<std::string, ClientPtr> clients_copy;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    clients_copy = clients_;
+  }
+  std::vector<std::pair<std::string, ClientPtr>> attempted;
+  for (const auto &[name, client] : clients_copy) {
+    attempted.emplace_back(name, client);
+    const Status ret = client->RegisterMem({mem_info});
+    if (ret != SUCCESS) {
+      // 整体回退：撤销本轮已尝试链路上的登记（含失败者，best-effort），注册可整体重试。
+      for (const auto &[undo_name, undo_client] : attempted) {
+        HIXL_CHK_STATUS(undo_client->DeregisterMem(mem_info.mem_handle),
+                        "Failed to roll back registered memory, remote_engine:%s, mem_handle:%p", undo_name.c_str(),
+                        mem_info.mem_handle);
+      }
+      HIXL_LOGE(ret, "Failed to push registered memory to client, rolled back %zu clients, remote_engine:%s",
+                attempted.size(), name.c_str());
+      return ret;
+    }
+  }
+  return SUCCESS;
+}
+
 Status ClientManager::DeregisterMem(MemHandle mem_handle) {
   std::map<std::string, ClientPtr> clients_copy;
   {
@@ -480,6 +506,58 @@ Status ClientManager::DeregisterMem(MemHandle mem_handle) {
   return SUCCESS;
 }
 
+// 取池中链路；空闲死链销毁后返回空（AutoConnect 默认关闭，死链无人清理；NOT_CONNECTED = 心跳已先清）。
+Status ClientManager::GetUsableClient(const std::string &remote_engine, ClientPtr &client) {
+  client = GetClient(remote_engine);
+  if (client == nullptr || client->IsBusy() || client->CheckAlive() == SUCCESS) {
+    return SUCCESS;
+  }
+  const Status destroy_ret = DestroyClient(remote_engine);
+  HIXL_CHK_BOOL_RET_STATUS(destroy_ret == SUCCESS || destroy_ret == NOT_CONNECTED, destroy_ret,
+                           "Failed to destroy stale client, remote_engine:%s", remote_engine.c_str());
+  client = nullptr;
+  return SUCCESS;
+}
+
+// 已有链路导入；地址冲突保留链路，其余失败销毁，被并发移除则兜底销毁。
+Status ClientManager::ImportOnLink(const ClientConfig &config, const EngineMd &md, const ClientPtr &existing) {
+  // 有在途异步传输或链路池占用时拒绝导入：链路原样，待其在途任务到达终态后重试。
+  if (existing->IsBusy()) {
+    HIXL_LOGE(FAILED, "Link is busy with in-flight transfers, remote_engine:%s", config.remote_engine.c_str());
+    return FAILED;
+  }
+  const Status ret = existing->ImportRemoteMD(config.timeout_ms, md);
+  if (ret != SUCCESS) {
+    // PARAM_INVALID 仅地址冲突：保留链路；其余失败销毁这条不一致的链路。
+    if (ret != PARAM_INVALID) {
+      (void)DestroyClient(config.remote_engine);
+    }
+    return ret;
+  }
+  if (GetClient(config.remote_engine) != existing) {
+    // 导入窗口内链路被并发移除或替换（新建链路无本 md 基线）：销毁防泄漏，按失败上报。
+    HIXL_LOGW("link removed or replaced during import, remote_engine:%s", config.remote_engine.c_str());
+    (void)existing->Finalize();
+    return NOT_CONNECTED;
+  }
+  return SUCCESS;
+}
+
+Status ClientManager::ImportRemoteMD(const ClientConfig &config, const EngineMd &md,
+                                     const std::vector<MemHandleInfo> &mem_info_list) {
+  ClientPtr existing;
+  HIXL_CHK_STATUS_RET(GetUsableClient(config.remote_engine, existing));
+  if (existing == nullptr) {
+    ClientPtr client;
+    const Status create_ret = GetOrCreateClient(config, mem_info_list, static_cast<int32_t>(config.timeout_ms), client);
+    // 新建或并发抢建都按已有链路走导入。
+    HIXL_CHK_BOOL_RET_STATUS(create_ret == SUCCESS || create_ret == ALREADY_CONNECTED, create_ret,
+                             "Failed to create link, remote_engine:%s", config.remote_engine.c_str());
+    existing = client;
+  }
+  return ImportOnLink(config, md, existing);
+}
+
 void ClientManager::SendHeartbeat() {
   std::map<std::string, ClientPtr> clients_copy;
   {
@@ -488,6 +566,10 @@ void ClientManager::SendHeartbeat() {
   }
 
   for (const auto &[name, client] : clients_copy) {
+    // 忙碌链路留给心跳下一轮：与链路池淘汰“占用中的链路留在池里”一致，避免剪断在途传输/重建。
+    if (client->IsBusy()) {
+      continue;
+    }
     Status ret = client->CheckAlive();
     if (ret != SUCCESS) {
       HIXL_LOGW("CheckAlive failed for remote_engine:%s, ret:%u", name.c_str(), static_cast<uint32_t>(ret));

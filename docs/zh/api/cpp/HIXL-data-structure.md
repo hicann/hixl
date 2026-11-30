@@ -163,3 +163,31 @@ GetCapability接口输出参数value的取值常量。
 constexpr int32_t FEATURE_SUPPORTED = 1;
 constexpr int32_t FEATURE_NOT_SUPPORTED = 0;
 ```
+
+## ExportArgs
+
+ExportLocalMD接口的预留扩展参数。
+
+```cpp
+struct ExportArgs {
+  uint8_t reserved[128] = {};
+};
+```
+
+| 字段 | 类型 | 描述 |
+| --- | --- | --- |
+| reserved | uint8_t[128] | 预留字段，当前不做校验，全0即可。后续扩展不改变函数签名。 |
+
+## ImportArgs
+
+ImportRemoteMD接口的预留扩展参数。
+
+```cpp
+struct ImportArgs {
+  uint8_t reserved[128] = {};
+};
+```
+
+| 字段 | 类型 | 描述 |
+| --- | --- | --- |
+| reserved | uint8_t[128] | 预留字段，当前不做校验，全0即可。后续扩展不改变函数签名。 |

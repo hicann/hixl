@@ -52,6 +52,7 @@ class HixlCSServer {
   Status RegisterMem(const char *mem_tag, const CommMem *mem, MemHandle *mem_handle);
   Status DeregisterMem(MemHandle mem_handle);
   Status Listen(uint32_t backlog);
+  Status GetListenPort(uint32_t &port) const;
   Status RegProc(CtrlMsgType msg_type, MsgProcessor proc);
 
  private:

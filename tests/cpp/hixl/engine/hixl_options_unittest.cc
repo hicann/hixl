@@ -1533,4 +1533,76 @@ TEST_F(HixlOptionsUTest, ParseGlobalResourceConfigRoceRejectsInvalidValues) {
     EXPECT_EQ(GlobalConfig::Parse(json, cfg, GlobalConfig::ParseTarget::kClient), PARAM_INVALID) << json;
   }
 }
+// ==================== connect_config.listen_info / connect_config.timeout ====================
+
+TEST_F(HixlOptionsUTest, ParseListenInfo) {
+  // IPv4, IPv6 and both boundary ports
+  for (const char *listen_info : {"10.0.0.12:38521", "[fd00::1]:38521", "10.0.0.12:1", "10.0.0.12:65535"}) {
+    std::map<AscendString, AscendString> options;
+    const std::string config = std::string(R"({"connect_config.listen_info":")") + listen_info + R"("})";
+    options[hixl::OPTION_GLOBAL_RESOURCE_CONFIG] = config.c_str();
+    HixlOptions result;
+    ASSERT_EQ(HixlOptions::Parse(options, result), SUCCESS) << listen_info;
+    ASSERT_TRUE(result.GlobalResourceCfg().has_value());
+    ASSERT_TRUE(result.GlobalResourceCfg()->listen_info.has_value());
+    EXPECT_EQ(*result.GlobalResourceCfg()->listen_info, listen_info);
+  }
+  // port 0, missing port, port out of range, non-string
+  for (const char *json : {
+           R"({"connect_config.listen_info":"10.0.0.12:0"})",
+           R"({"connect_config.listen_info":"10.0.0.12"})",
+           R"({"connect_config.listen_info":"10.0.0.12:65536"})",
+           R"({"connect_config.listen_info":123})",
+       }) {
+    std::map<AscendString, AscendString> options{{hixl::OPTION_GLOBAL_RESOURCE_CONFIG, json}};
+    HixlOptions result;
+    EXPECT_EQ(HixlOptions::Parse(options, result), PARAM_INVALID) << json;
+  }
+}
+
+TEST_F(HixlOptionsUTest, ParseConnectTimeout) {
+  // integer, numeric string, and both boundaries in either form
+  const std::vector<std::pair<const char *, int32_t>> cases{
+      {"5000", 5000}, {R"("6000")", 6000}, {"1", 1}, {"3600000", 3600000}, {R"("1")", 1}, {R"("3600000")", 3600000}};
+  for (const auto &value : cases) {
+    std::map<AscendString, AscendString> options;
+    const std::string config = std::string(R"({"connect_config.timeout":)") + value.first + "}";
+    options[hixl::OPTION_GLOBAL_RESOURCE_CONFIG] = config.c_str();
+    HixlOptions result;
+    ASSERT_EQ(HixlOptions::Parse(options, result), SUCCESS) << value.first;
+    ASSERT_TRUE(result.GlobalResourceCfg()->connect_timeout_ms.has_value());
+    EXPECT_EQ(*result.GlobalResourceCfg()->connect_timeout_ms, value.second) << value.first;
+  }
+  // zero, negative, out of range, non-numeric string, float, bool
+  for (const char *json : {
+           R"({"connect_config.timeout":0})",
+           R"({"connect_config.timeout":-100})",
+           R"({"connect_config.timeout":3600001})",
+           R"({"connect_config.timeout":"abc"})",
+           R"({"connect_config.timeout":3.5})",
+           R"({"connect_config.timeout":true})",
+       }) {
+    std::map<AscendString, AscendString> options{{hixl::OPTION_GLOBAL_RESOURCE_CONFIG, json}};
+    HixlOptions result;
+    EXPECT_EQ(HixlOptions::Parse(options, result), PARAM_INVALID) << json;
+  }
+}
+
+TEST_F(HixlOptionsUTest, ParseConnectConfigAbsentAndPresent) {
+  // Neither key configured: both stay unset
+  std::map<AscendString, AscendString> options{{hixl::OPTION_GLOBAL_RESOURCE_CONFIG, R"({"fabric_memory":{}})"}};
+  HixlOptions absent;
+  ASSERT_EQ(HixlOptions::Parse(options, absent), SUCCESS);
+  ASSERT_TRUE(absent.GlobalResourceCfg().has_value());
+  EXPECT_FALSE(absent.GlobalResourceCfg()->listen_info.has_value());
+  EXPECT_FALSE(absent.GlobalResourceCfg()->connect_timeout_ms.has_value());
+
+  // Both configured: both are filled
+  options[hixl::OPTION_GLOBAL_RESOURCE_CONFIG] =
+      R"({"connect_config.listen_info":"10.0.0.12:38521","connect_config.timeout":5000})";
+  HixlOptions present;
+  ASSERT_EQ(HixlOptions::Parse(options, present), SUCCESS);
+  EXPECT_EQ(*present.GlobalResourceCfg()->listen_info, "10.0.0.12:38521");
+  EXPECT_EQ(*present.GlobalResourceCfg()->connect_timeout_ms, 5000);
+}
 }  // namespace hixl

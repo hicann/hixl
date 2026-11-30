@@ -30,13 +30,21 @@ class HixlServer {
   /**
    * @brief 初始化HixlServer
    * @param [in] ip 服务端ip
-   * @param [in] port 服务端监听的端口
+   * @param [in] port 服务端监听的端口，0表示自动分配（需 listen=true）
    * @param [in] data_endpoint_config_list 服务端支持的传输协议
    * @param [in] global_config 服务端 global_resource_config
+   * @param [in] listen 是否监听；named engine 传 true，ip:port 引擎传 port>0 时同样监听
    * @return 成功:SUCCESS, 失败:其它.
    */
   Status Initialize(const std::string &ip, int32_t port, const std::vector<EndpointConfig> &data_endpoint_config_list,
-                    const GlobalResourceConfig &global_config = {});
+                    const GlobalResourceConfig &global_config = {}, bool listen = false);
+
+  /**
+   * @brief 回读实际监听端口：Listen 前返回 0；端口自动分配时返回内核分配值
+   * @param [out] port 实际监听端口
+   * @return 成功:SUCCESS, 失败:其它.
+   */
+  Status GetListenPort(uint32_t &port) const;
 
   /**
    * @brief 注册内存

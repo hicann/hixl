@@ -11,6 +11,7 @@
 # ----------------------------------------------------------------------------
 
 import ctypes
+import json
 import logging
 import unittest
 
@@ -23,17 +24,32 @@ _DEFAULT_OPTIONS = {
     hixl.OPTION_AUTO_CONNECT: "1",
 }
 
+# Only HixlEngine supports metadata exchange, and an explicit LocalCommRes of version 1.3 is what
+# selects it.
+_HIXL_CS_OPTIONS = {
+    hixl.OPTION_LOCAL_COMM_RES: (
+        '{"net_instance_id":"superpod1_1","version":"1.3",'
+        '"endpoint_list":[{"protocol":"roce","comm_id":"127.0.0.1","placement":"host"}]}'
+    )
+}
 
-def _alloc_cpu_mem(size):
+
+def _exported_md(engine):
+    """The metadata `engine` exports, as a dict; asserts that the export succeeds."""
+    ret, md = engine.export_local_md()
+    assert ret == hixl.SUCCESS, f"export_local_md failed: {ret}"
+    return json.loads(md)
+
+
+def _expected_md(name, addr):
+    """The metadata a listening engine `name` announces for `addr`."""
+    return {"version": "1.0", "engine_name": name, "listen_info": addr, "mem": []}
+
+
+def _alloc_mem(size):
+    """A host buffer and its MemDesc; the caller keeps `buf` alive for the transfer."""
     buf = ctypes.create_string_buffer(size)
-    addr = ctypes.addressof(buf)
-    return hixl.MemDesc(addr, size), buf
-
-
-def _alloc_npu_mem(size):
-    buf = ctypes.create_string_buffer(size)
-    addr = ctypes.addressof(buf)
-    return hixl.MemDesc(addr, size), buf
+    return hixl.MemDesc(ctypes.addressof(buf), size), buf
 
 
 def _create_engine():
@@ -232,21 +248,21 @@ class HixlRegisterMemTest(unittest.TestCase):
             logging.exception("finalize failed during tearDown")
 
     def test_register_mem_cpu(self):
-        mem_desc, self._cpu_buf = _alloc_cpu_mem(8192)
+        mem_desc, self._cpu_buf = _alloc_mem(8192)
         ret, handle = self.engine.register_mem(mem_desc, hixl.MemType.MEM_HOST)
         self._cpu_handle = handle
         self.assertEqual(ret, hixl.SUCCESS)
         self.assertNotEqual(handle, 0)
 
     def test_register_mem_npu(self):
-        mem_desc, self._npu_buf = _alloc_npu_mem(4096)
+        mem_desc, self._npu_buf = _alloc_mem(4096)
         ret, handle = self.engine.register_mem(mem_desc, hixl.MemType.MEM_DEVICE)
         self._npu_handle = handle
         self.assertEqual(ret, hixl.SUCCESS)
         self.assertNotEqual(handle, 0)
 
     def test_deregister_mem(self):
-        mem_desc, self._cpu_buf = _alloc_cpu_mem(4096)
+        mem_desc, self._cpu_buf = _alloc_mem(4096)
         ret, handle = self.engine.register_mem(mem_desc, hixl.MemType.MEM_HOST)
         self._cpu_handle = handle
         if ret == hixl.SUCCESS:
@@ -255,7 +271,7 @@ class HixlRegisterMemTest(unittest.TestCase):
             self._cpu_handle = 0
 
     def test_register_mem_returns_tuple(self):
-        mem_desc, self._cpu_buf = _alloc_cpu_mem(4096)
+        mem_desc, self._cpu_buf = _alloc_mem(4096)
         result = self.engine.register_mem(mem_desc, hixl.MemType.MEM_HOST)
         self._cpu_handle = result[1] if isinstance(result, tuple) else 0
         self.assertIsInstance(result, tuple)
@@ -378,7 +394,7 @@ class HixlTransferTest(unittest.TestCase):
             logging.exception("finalize failed during tearDown")
 
     def test_transfer_sync_no_connection_returns_error(self):
-        local_desc, self._local_buf = _alloc_cpu_mem(4096)
+        local_desc, self._local_buf = _alloc_mem(4096)
         op_desc = hixl.TransferOpDesc(
             local_addr=local_desc.addr, remote_addr=0x2000, len=4096
         )
@@ -390,7 +406,7 @@ class HixlTransferTest(unittest.TestCase):
         )
 
     def test_transfer_sync_default_args_and_timeout(self):
-        local_desc, self._local_buf = _alloc_cpu_mem(4096)
+        local_desc, self._local_buf = _alloc_mem(4096)
         op_desc = hixl.TransferOpDesc(
             local_addr=local_desc.addr, remote_addr=0x2000, len=4096
         )
@@ -402,7 +418,7 @@ class HixlTransferTest(unittest.TestCase):
         )
 
     def test_transfer_async_no_connection_returns_error(self):
-        local_desc, self._local_buf = _alloc_cpu_mem(4096)
+        local_desc, self._local_buf = _alloc_mem(4096)
         op_desc = hixl.TransferOpDesc(
             local_addr=local_desc.addr, remote_addr=0x2000, len=4096
         )
@@ -417,7 +433,7 @@ class HixlTransferTest(unittest.TestCase):
         self.assertEqual(req_id, 0)
 
     def test_transfer_async_default_args(self):
-        local_desc, self._local_buf = _alloc_cpu_mem(4096)
+        local_desc, self._local_buf = _alloc_mem(4096)
         op_desc = hixl.TransferOpDesc(
             local_addr=local_desc.addr, remote_addr=0x2000, len=4096
         )
@@ -543,6 +559,48 @@ class HixlFinalizedTest(unittest.TestCase):
         ret, statuses = self.engine.get_all_async_connect_status()
         self.assertEqual(ret, hixl.FAILED)
         self.assertEqual(statuses, {})
+
+
+class HixlMetadataExchangeTest(unittest.TestCase):
+    """export_local_md and import_remote_md bindings; only HixlEngine supports them."""
+
+    def _create_engine(self, name):
+        options = dict(_HIXL_CS_OPTIONS)
+        engine = hixl.Hixl()
+        self.addCleanup(engine.finalize)
+        ret = engine.initialize(name, options)
+        self.assertEqual(ret, hixl.SUCCESS)
+        return engine
+
+    def test_export_named_engine(self):
+        # export requires a listening engine: a bare ip does not listen
+        self.assertEqual(
+            self._create_engine("127.0.0.1").export_local_md(), (hixl.UNSUPPORTED, "")
+        )
+        exported = _exported_md(self._create_engine("node-a"))
+        self.assertEqual(exported["engine_name"], "node-a")
+        self.assertEqual(exported["mem"], [])
+        # auto-detected listen address: the announced ip must be dialable, port is kernel-assigned
+        self.assertRegex(exported["listen_info"], r"^\[?[0-9A-Fa-f:.]+\]?:\d+$")
+
+        # registered memory is listed in the exported mem set
+        listen = "127.0.0.1:26312"
+        engine = self._create_engine(listen)
+        self.assertEqual(_exported_md(engine), _expected_md(listen, listen))
+        self._md_buf = ctypes.create_string_buffer(4096)
+        addr = ctypes.addressof(self._md_buf)
+        mem_desc = hixl.MemDesc(addr, 4096)
+        ret, handle = engine.register_mem(mem_desc, hixl.MemType.MEM_HOST)
+        self.assertEqual(ret, hixl.SUCCESS)
+        self.addCleanup(engine.deregister_mem, handle)
+        mem = [{"addr": hex(addr), "size": 4096}]
+        self.assertEqual(_exported_md(engine)["mem"], mem)
+
+    def test_import_rejects_invalid_and_self_metadata(self):
+        engine = self._create_engine("127.0.0.1:26312")
+        self.assertEqual(engine.import_remote_md("not json"), (hixl.PARAM_INVALID, ""))
+        own_md = json.dumps(_exported_md(engine))
+        self.assertEqual(engine.import_remote_md(own_md), (hixl.PARAM_INVALID, ""))
 
 
 class HixlTransferStatusEnumTest(_HixlEngineTestCase):

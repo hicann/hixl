@@ -26,6 +26,7 @@
 #include "client_manager.h"
 #include "hixl_server.h"
 #include "hixl/hixl_types.h"
+#include "engine/engine_md.h"
 #include "common/hixl_inner_types.h"
 #include "common/optional_aclrt_context.h"
 
@@ -169,7 +170,16 @@ class HixlEngine : public hixl::Engine {
    */
   void Finalize() override;
 
+  Status ExportLocalMD(std::string &md) override;
+
+  Status ImportRemoteMD(const std::string &md, std::string &remote_engine) override;
+
  private:
+  static constexpr int32_t kDefaultConnectTimeoutMs = 3000;
+
+  int32_t GetConnectTimeoutMs(int32_t default_ms = kDefaultConnectTimeoutMs) const {
+    return global_config_.connect_timeout_ms.value_or(default_ms);
+  }
   Status InitServer();
   Status CheckInitialized() const;
   Status AutoDisconnect(const AscendString &remote_engine, int32_t timeout_in_millis);
@@ -184,7 +194,12 @@ class HixlEngine : public hixl::Engine {
   std::atomic<bool> is_initialized_;
   ClientManager client_manager_;
   HixlServer server_;
+  bool listen_enabled_ = false;  // named engine, or ip:port engine with port > 0
+  std::string listen_ip_;
+  int32_t actual_port_ = -1;  // -1 before Initialize, 0 when the engine does not listen
   std::map<void *, MemHandleInfo> mem_map_;
+  // 远端引擎名 → 已成功导入的侦听地址；按名建链时解析拨号地址，Finalize 清空。
+  std::map<std::string, std::string> remote_listen_addrs_;
   std::vector<EndpointConfig> endpoint_list_;
 
   std::optional<uint8_t> rdma_traffic_class_;

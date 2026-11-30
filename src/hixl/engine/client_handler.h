@@ -74,6 +74,8 @@ class IClientHandler {
   virtual ~IClientHandler() = default;
 
   virtual Status Connect(uint32_t timeout_ms) = 0;
+  // 只拆传输通道（hcomm channel 句柄），endpoint 与已注册内存保留；之后可再次 Connect。
+  virtual Status Disconnect() = 0;
   virtual Status RegisterMem(const MemHandleInfo &mem_info) = 0;
   virtual Status DeregisterMem(MemHandle mem_handle) = 0;
   virtual Status TransferAsync(const std::vector<TransferOpDesc> &op_descs, TransferOp operation, TransferReq &req) = 0;

@@ -55,6 +55,9 @@ class RequestIdHandler : public IClientHandler {
   Status DeregisterMem(MemHandle) override {
     return SUCCESS;
   }
+  Status Disconnect() override {
+    return SUCCESS;
+  }
   Status TransferSync(const std::vector<TransferOpDesc> &, TransferOp, uint32_t) override {
     return SUCCESS;
   }

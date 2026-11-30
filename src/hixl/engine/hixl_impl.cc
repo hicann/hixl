@@ -74,6 +74,10 @@ class Hixl::HixlImpl {
 
   Status GetNotifies(std::vector<NotifyDesc> &notifies);
 
+  Status ExportLocalMD(AscendString &md, const ExportArgs &export_args);
+
+  Status ImportRemoteMD(const AscendString &md, AscendString &remote_engine, const ImportArgs &import_args);
+
  private:
   std::mutex mutex_;
   std::string local_engine_;
@@ -240,6 +244,28 @@ Status Hixl::HixlImpl::GetNotifies(std::vector<NotifyDesc> &notifies) {
   HIXL_CHK_BOOL_RET_STATUS(engine_ != nullptr, FAILED, "engine is nullptr, check engine init");
   HIXL_CHK_BOOL_RET_STATUS(engine_->IsInitialized(), FAILED, "Hixl is not initialized");
   HIXL_CHK_STATUS_RET(engine_->GetNotifies(notifies), "Failed to get notifies");
+  return SUCCESS;
+}
+
+Status Hixl::HixlImpl::ExportLocalMD(AscendString &md, const ExportArgs &export_args) {
+  (void)export_args;
+  HIXL_CHK_BOOL_RET_STATUS(engine_ != nullptr, FAILED, "engine is nullptr, check engine init");
+  HIXL_CHK_BOOL_RET_STATUS(engine_->IsInitialized(), FAILED, "Hixl is not initialized");
+  std::string md_str;
+  HIXL_CHK_STATUS_RET(engine_->ExportLocalMD(md_str), "Failed to export local MD");
+  md = AscendString(md_str.c_str());
+  return SUCCESS;
+}
+
+Status Hixl::HixlImpl::ImportRemoteMD(const AscendString &md, AscendString &remote_engine,
+                                      const ImportArgs &import_args) {
+  (void)import_args;
+  HIXL_CHK_BOOL_RET_STATUS(engine_ != nullptr, FAILED, "engine is nullptr, check engine init");
+  HIXL_CHK_BOOL_RET_STATUS(engine_->IsInitialized(), FAILED, "Hixl is not initialized");
+  HIXL_CHK_BOOL_RET_STATUS(md.GetString() != nullptr, PARAM_INVALID, "md is empty, check input.");
+  std::string remote_str;
+  HIXL_CHK_STATUS_RET(engine_->ImportRemoteMD(md.GetString(), remote_str), "Failed to import remote MD");
+  remote_engine = AscendString(remote_str.c_str());
   return SUCCESS;
 }
 
@@ -446,5 +472,21 @@ Status Hixl::GetCapability(FeatureType feature_type, int32_t &value) {
       value = FEATURE_NOT_SUPPORTED;
       return SUCCESS;
   }
+}
+
+Status Hixl::ExportLocalMD(AscendString &md, const ExportArgs &export_args) {
+  HIXL_LOGI("ExportLocalMD start");
+  HIXL_CHK_BOOL_RET_STATUS(impl_ != nullptr, FAILED, "impl is nullptr, check Hixl init");
+  HIXL_CHK_STATUS_RET(impl_->ExportLocalMD(md, export_args), "Failed to export local MD");
+  HIXL_LOGI("ExportLocalMD success");
+  return SUCCESS;
+}
+
+Status Hixl::ImportRemoteMD(const AscendString &md, AscendString &remote_engine, const ImportArgs &import_args) {
+  HIXL_LOGI("ImportRemoteMD start");
+  HIXL_CHK_BOOL_RET_STATUS(impl_ != nullptr, FAILED, "impl is nullptr, check Hixl init");
+  HIXL_CHK_STATUS_RET(impl_->ImportRemoteMD(md, remote_engine, import_args), "Failed to import remote MD");
+  HIXL_LOGI("ImportRemoteMD success, remote engine:%s", remote_engine.GetString());
+  return SUCCESS;
 }
 }  // namespace hixl

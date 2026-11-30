@@ -12,6 +12,7 @@
 #define CANN_HIXL_SRC_HIXL_ENGINE_HIXL_CLIENT_H_
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <mutex>
 #include <optional>
@@ -19,6 +20,7 @@
 #include <vector>
 #include "cs/hixl_cs.h"
 #include "common/ctrl_msg_plugin.h"
+#include "engine/engine_md.h"
 #include "common/hixl_inner_types.h"
 #include "common/ctrl_msg.h"
 #include "engine/client_handler.h"
@@ -32,6 +34,8 @@ struct ClientConfig {
   std::vector<EndpointConfig> endpoint_list;
   std::string local_engine;
   std::string remote_engine;
+  // 拨号地址，由 BuildClientConfig 统一解析
+  std::string server_addr;
   std::optional<uint8_t> rdma_tc;
   std::optional<uint8_t> rdma_sl;
   uint32_t timeout_ms;
@@ -141,9 +145,17 @@ class HixlClient {
    */
   bool IsBusy() const;
 
+  // PARAM_INVALID 仅表示地址冲突（链路保留）。
+  Status ImportRemoteMD(uint32_t timeout_ms, const EngineMd &md);
+
   const std::string &GetRemoteEngine() const;
 
  private:
+  bool MatchesDialAddr(const std::string &listen_info) const;
+
+  // 只拆传输通道；endpoint 与已注册内存保留。
+  Status Disconnect();
+
   Status SendEndpointInfoReq(const CtrlMsgPluginPtr &connection, CtrlMsgType msg_type, uint32_t timeout_ms) const;
   Status RecvEndpointInfoResp(const CtrlMsgPluginPtr &connection, std::vector<EndpointConfig> &remote_endpoint_list,
                               uint32_t timeout_ms) const;
@@ -172,6 +184,10 @@ class HixlClient {
   std::atomic<uint32_t> use_count_{0};
   TransferRequestManager request_manager_;
   GlobalResourceConfig global_config_;
+  // 最近一次 import 同步的远端内存集合；无值 = 未经 import 同步。
+  std::optional<std::vector<EngineMdMem>> imported_mem_;
+  // 活链路上存在未重建的增量注册：注册路径已即时推送 handler，通道需重连后才能访问。
+  bool local_mem_changed_ = false;
 };
 
 }  // namespace hixl

@@ -179,6 +179,32 @@ class ASCEND_FUNC_VISIBILITY Hixl {
   Status GetNotifies(std::vector<NotifyDesc> &notifies);
 
   /**
+   * @brief 导出本端引擎元数据，JSON格式：{version, engine_name, listen_info, mem}；
+   *        mem 为当前全部已注册内存的 {addr, size} 列表
+   * @param [out] md 导出的元数据字符串
+   * @param [in] export_args 预留扩展参数，当前不做校验
+   * @return 成功:SUCCESS；引擎未监听:UNSUPPORTED；已注册内存超过上限:PARAM_INVALID；其它:错误码.
+   * @note 注册或注销内存后需重新调用本接口并重新分发 md，对端才能感知内存变化。
+   */
+  Status ExportLocalMD(AscendString &md, const ExportArgs &export_args = {});
+
+  /**
+   * @brief 导入远端引擎元数据：无链路时建链并全量同步；md 与链路一致时复用，
+   *        否则重建链路（只更换传输通道，已注册内存保留，不中断在途任务）。
+   * @param [in] md 远端通过ExportLocalMD导出的元数据
+   * @param [out] remote_engine 解析出的远端引擎名
+   * @param [in] import_args 预留扩展参数，当前不做校验
+   * @return 成功:SUCCESS；md 非法/自导入/超限/地址不一致:PARAM_INVALID；引擎不支持:UNSUPPORTED；
+   *         链路有在途传输占用:FAILED（稍后重试）；建链或重建失败:其它错误码.
+   * @note 内部建链超时由 connect_config.timeout 配置（默认 3000 ms）；调用方需保证本接口与
+   *       Connect/Disconnect 不在同一引擎上并发调用，不建议与 Finalize 并发；
+   *       md 长度不超过 1 MB、mem 条目数不超过 4096、engine_name 须为 ip:port 地址形式或不含 ':'、'/'、
+   *       空格、制表符及控制字符的 1~255 字节名字；不满足或 md 地址与链路拨号地址不一致时返回 PARAM_INVALID；
+   *       对端注册/注销内存后需重新导出并分发 md，否则对其新内存的传输返回 PARAM_INVALID。
+   */
+  Status ImportRemoteMD(const AscendString &md, AscendString &remote_engine, const ImportArgs &import_args = {});
+
+  /**
    * @brief 查询库能力特性
    * @param [in] feature_type 特性类型
    * @param [out] value 1=支持，0=不支持（含未知特性）

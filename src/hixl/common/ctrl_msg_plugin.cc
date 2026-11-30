@@ -372,6 +372,18 @@ Status CtrlMsgPlugin::ListenSocket(const std::string &ip, uint32_t listen_port, 
                            strerror(errno), errno);
   HIXL_CHK_BOOL_RET_STATUS(bind(fd, reinterpret_cast<sockaddr *>(&server_addr), addr_len) >= 0, FAILED,
                            "Failed to bind port:%u, error msg:%s, errno:%d.", listen_port, strerror(errno), errno);
+  // Read back the kernel-assigned ephemeral port after bind.
+  struct sockaddr_storage actual_addr;
+  socklen_t actual_len = sizeof(actual_addr);
+  if (getsockname(fd, reinterpret_cast<sockaddr *>(&actual_addr), &actual_len) == 0) {
+    listen_port_ = (actual_addr.ss_family == AF_INET6)
+                       ? ntohs(reinterpret_cast<struct sockaddr_in6 *>(&actual_addr)->sin6_port)
+                       : ntohs(reinterpret_cast<struct sockaddr_in *>(&actual_addr)->sin_port);
+  } else {
+    HIXL_LOGW("Failed to getsockname after bind, keep requested port:%u, errno:%d, error_msg:%s.", listen_port, errno,
+              strerror(errno));
+    listen_port_ = listen_port;
+  }
   socket_ret = listen(fd, backlog);
   HIXL_CHK_BOOL_RET_STATUS(socket_ret == 0, FAILED, "Failed to listen, socket_ret:%d, error msg:%s, errno:%d",
                            socket_ret, strerror(errno), errno);

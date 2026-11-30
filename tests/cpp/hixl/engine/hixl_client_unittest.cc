@@ -2672,6 +2672,9 @@ class FailClientHandler : public IClientHandler {
   Status Connect(uint32_t) override {
     return FAILED;
   }
+  Status Disconnect() override {
+    return FAILED;
+  }
   Status RegisterMem(const MemHandleInfo &) override {
     return SUCCESS;
   }

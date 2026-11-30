@@ -50,6 +50,9 @@ class HixlCSClient {
 
   Status Connect(uint32_t timeout_ms);
 
+  // 只销毁 hcomm 通道句柄；endpoint 与已注册内存保留，Connect 可再次调用。
+  Status Disconnect();
+
   Status GetRemoteMem(CommMem **remote_mem_list, char ***mem_tag_list, uint32_t *list_num, uint32_t timeout_ms);
 
   // 注册client的endpoint的内存信息到内存注册表中。

@@ -97,6 +97,22 @@ struct NotifyDesc {
   AscendString notify_msg;
 };
 
+/**
+ * @brief ExportLocalMD接口的预留扩展参数
+ * @note reserved当前不做校验，非全0也不报错；后续扩展不改变函数签名
+ */
+struct ExportArgs {
+  uint8_t reserved[128] = {};  // 预留字段，当前不校验，建议传全0
+};
+
+/**
+ * @brief ImportRemoteMD接口的预留扩展参数
+ * @note reserved当前不做校验，非全0也不报错；后续扩展不改变函数签名
+ */
+struct ImportArgs {
+  uint8_t reserved[128] = {};  // 预留字段，当前不校验，建议传全0
+};
+
 enum class AsyncConnectStatus {
   NOT_CONNECT,
   CONNECT_PENDING,

@@ -39,6 +39,9 @@ class CtrlMsgPlugin {
   Status Initialize();
   Status Connect(const std::string &ip, uint32_t port, int32_t timeout);
   Status Listen(const std::string &ip, uint32_t port, int32_t backlog);
+  uint32_t GetListenPort() const {
+    return listen_port_;
+  }
   Status Accept(std::shared_ptr<CtrlMsgPlugin> &connection);
   Status HandshakeServer();
   Status HandshakeServerStep(TlsHandshakeState &state);
@@ -92,6 +95,7 @@ class CtrlMsgPlugin {
   std::shared_ptr<TlsSession> tls_session_;
   std::string local_address_ = "unknown";
   std::string peer_address_ = "unknown";
+  uint32_t listen_port_ = 0U;
 };
 using CtrlMsgPluginPtr = std::shared_ptr<CtrlMsgPlugin>;
 }  // namespace hixl

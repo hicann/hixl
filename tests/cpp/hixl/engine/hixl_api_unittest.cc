@@ -873,4 +873,34 @@ TEST_F(HixlUTest, TestGetCapabilityInvalidFeature) {
   int32_t value = 0;
   EXPECT_EQ(Hixl::GetCapability(static_cast<FeatureType>(-1), value), PARAM_INVALID);
 }
+
+// ==================== CommEngine rejects connect_config.* ====================
+// Engine selection in UT depends on the SoC stub (Ascend910_9391/Gen2 routes to CommEngine)
+// and whether aclsysGetVersionNum resolves. Both engines return PARAM_INVALID for
+// connect_config.* on ip:port engine and local paths, so these tests verify the user-facing behavior
+// regardless of which engine is selected internally.
+
+// connect_config.* only takes effect on HixlEngine; CommEngine rejects both keys.
+TEST_F(HixlUTest, TestCommEngineRejectsConnectConfig) {
+  for (const char *config :
+       {R"({"connect_config.listen_info":"10.0.0.12:38521"})", R"({"connect_config.timeout":5000})"}) {
+    std::map<AscendString, AscendString> options;
+    options[OPTION_GLOBAL_RESOURCE_CONFIG] = config;
+    Hixl engine;
+    EXPECT_EQ(engine.Initialize("127.0.0.1:26200", options), PARAM_INVALID) << config;
+    engine.Finalize();
+  }
+}
+
+TEST_F(HixlUTest, TestIpPortEngineRejectsListenInfo) {
+  std::map<AscendString, AscendString> options;
+  // BufferPool=0:0 attempts HixlEngine selection; engine routing depends on UT stub
+  options[OPTION_BUFFER_POOL] = "0:0";
+  options[OPTION_GLOBAL_RESOURCE_CONFIG] = R"({"connect_config.listen_info":"10.0.0.12:38521"})";
+  Hixl engine;
+  // ip:port engine configuring listen_info → PARAM_INVALID
+  EXPECT_EQ(engine.Initialize("127.0.0.1:26200", options), PARAM_INVALID);
+  engine.Finalize();
+}
+
 }  // namespace hixl

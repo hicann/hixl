@@ -25,6 +25,7 @@ class DirectClientHandler : public IClientHandler {
   ~DirectClientHandler() override = default;
 
   Status Connect(uint32_t timeout_ms) override;
+  Status Disconnect() override;
   Status RegisterMem(const MemHandleInfo &mem_info) override;
   Status DeregisterMem(MemHandle mem_handle) override;
   Status TransferAsync(const std::vector<TransferOpDesc> &op_descs, TransferOp operation, TransferReq &req) override;

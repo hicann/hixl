@@ -26,6 +26,7 @@
 #include "common/hixl_inner_types.h"
 #include "common/hixl_log.h"
 #include "common/hixl_utils.h"
+#include "engine/engine_md.h"
 #include "common/json_utils.h"
 #include "common/scope_guard.h"
 #include "common/transfer_config.h"
@@ -43,6 +44,8 @@ constexpr int32_t kMinConnectPoolTaskQueueCapacity = 1;
 constexpr int32_t kMaxConnectPoolTaskQueueCapacity = 65535;
 constexpr int32_t kMinChannelPoolMaxChannel = 1;
 constexpr int32_t kMaxChannelPoolMaxChannel = 512;
+constexpr int32_t kMinConnectTimeoutMs = 1;
+constexpr int32_t kMaxConnectTimeoutMs = 3600000;
 constexpr int32_t kMinRdmaTrafficClass = 0;
 constexpr int32_t kMaxRdmaTrafficClass = 255;
 constexpr int32_t kRdmaTrafficClassAlign = 4;
@@ -299,6 +302,25 @@ Status ParseTransferConfig(const nlohmann::json &json, TransferConfig &cfg) {
   return SUCCESS;
 }
 
+constexpr const char *kGlobalResCfgListenInfo = "connect_config.listen_info";
+constexpr const char *kGlobalResCfgConnectTimeout = "connect_config.timeout";
+
+Status ParseListenInfoOption(const nlohmann::json &json, GlobalResourceConfig &cfg) {
+  if (!json.contains(kGlobalResCfgListenInfo)) {
+    return SUCCESS;
+  }
+  const auto &listen_json = json.at(kGlobalResCfgListenInfo);
+  HIXL_CHK_BOOL_RET_STATUS(listen_json.is_string(), PARAM_INVALID, "listen_info must be a string");
+  std::string listen_ip;
+  int32_t listen_port = -1;
+  const std::string listen_info = listen_json.get<std::string>();
+  // Port must be [1, 65535]; 0 not allowed in config
+  HIXL_CHK_STATUS_RET(EngineMd::ParseListenInfoRequirePort(listen_info, listen_ip, listen_port),
+                      "listen_info is invalid: %s, expect ${ip}:${port} with port in [1,65535].", listen_info.c_str());
+  cfg.listen_info = listen_info;
+  return SUCCESS;
+}
+
 Status ParseLocalCommResPath(const nlohmann::json &json, GlobalResourceConfig &cfg) {
   if (!json.contains(kGlobalResCfgLocalCommResPath)) {
     return SUCCESS;
@@ -384,6 +406,11 @@ Status ParseGlobalResourceConfigJson(const nlohmann::json &json, GlobalResourceC
   HIXL_CHK_STATUS_RET(ParseCommResourceConfig(json, cfg.comm_resource_config), "Failed to parse CommResourceConfig");
   HIXL_CHK_STATUS_RET(ParseTransferConfig(json, cfg.transfer_config), "Failed to parse TransferConfig");
   HIXL_CHK_STATUS_RET(ParseLocalCommResPath(json, cfg), "Failed to parse local_comm_res_path");
+  HIXL_CHK_STATUS_RET(ParseListenInfoOption(json, cfg), "Failed to parse connect_config.listen_info");
+  const IntegerFieldRange connect_timeout_range = {kGlobalResCfgConnectTimeout, kMinConnectTimeoutMs,
+                                                   kMaxConnectTimeoutMs, ""};
+  HIXL_CHK_STATUS_RET(ParseIntegerFieldInRange(json, connect_timeout_range, cfg.connect_timeout_ms),
+                      "Failed to parse connect_config.timeout");
   HIXL_CHK_STATUS_RET(ParseTopoFilePath(json, cfg), "Failed to parse topo_file_path");
   HIXL_CHK_STATUS_RET(ParseTlsConfig(json, cfg.tls_config), "Failed to parse tls_config");
   return SUCCESS;

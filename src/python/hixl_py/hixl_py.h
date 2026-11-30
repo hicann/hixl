@@ -45,6 +45,8 @@ class HixlPy {
   std::pair<hixl::Status, std::vector<hixl::TransferResult>> GetAllTransferStatus(hixl::GetTransferStatusArgs args);
   hixl::Status SendNotify(const std::string &remote_engine, const hixl::NotifyDesc &notify, int32_t timeout_ms = 1000);
   std::pair<hixl::Status, std::vector<hixl::NotifyDesc>> GetNotifies();
+  std::pair<hixl::Status, std::string> ExportLocalMD();
+  std::pair<hixl::Status, std::string> ImportRemoteMD(const std::string &md);
   static std::pair<hixl::Status, int32_t> GetCapability(hixl::FeatureType feature_type);
 
  private:

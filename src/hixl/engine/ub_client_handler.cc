@@ -167,11 +167,38 @@ Status UbClientHandler::InitRemoteState(const HandlerCreateArgs &args) {
   if (args.is_lazy) {
     connect_timeout_ms_ = args.timeout_ms;
   }
+  ctrl_connection_ = args.connection;
+  remote_mem_changed_ = true;
+  return RefreshRemoteState(args.timeout_ms);
+}
+
+Status UbClientHandler::RefreshRemoteState(uint32_t timeout_ms) {
+  if (!remote_mem_changed_) {
+    return SUCCESS;
+  }
   std::vector<MemInfo> remote_mem_info;
-  HIXL_CHK_STATUS_RET(FetchRemoteMemInfo(args.connection, args.timeout_ms, remote_mem_info),
-                      "Failed to fetch remote mem info");
+  HIXL_CHK_STATUS_RET(FetchRemoteMemInfo(ctrl_connection_, timeout_ms, remote_mem_info),
+                      "[UbClientHandler] Failed to fetch remote mem info");
   // BuildRemoteSegmentsFromMemInfo 内部自持 remote_seg_mutex_，外层勿重复加锁
-  return BuildRemoteSegmentsFromMemInfo(remote_mem_info);
+  HIXL_CHK_STATUS_RET(BuildRemoteSegmentsFromMemInfo(remote_mem_info),
+                      "[UbClientHandler] Failed to rebuild remote segments");
+  remote_mem_changed_ = false;
+  return SUCCESS;
+}
+
+Status UbClientHandler::Disconnect() {
+  std::lock_guard<std::mutex> lock(handle_mutex_);
+  Status first_error = SUCCESS;
+  for (const auto &entry : handles_) {
+    const Status ret = static_cast<Status>(static_cast<hixl::HixlCSClient *>(entry.second)->Disconnect());
+    if (ret != SUCCESS && first_error == SUCCESS) {
+      first_error = ret;
+    }
+  }
+  connected_types_.clear();
+  connect_triggered_ = false;
+  remote_mem_changed_ = true;
+  return first_error;
 }
 
 void UbClientHandler::ClearTransferStateLocked() {
@@ -275,6 +302,7 @@ Status UbClientHandler::Connect(uint32_t timeout_ms) {
   if (all_handles.empty()) {
     return FAILED;
   }
+  HIXL_CHK_STATUS_RET(RefreshRemoteState(timeout_ms), "[UbClientHandler] refresh remote state failed");
 
   // 非 lazy 模式：直接连接全部链路
   if (!lazy_mode_) {

@@ -54,10 +54,13 @@ class ClientManager {
   ClientPtr GetClientForUse(const std::string &remote_engine, bool &transfer_use);
   ClientPtr GetClientByReq(const TransferReq &req);
   Status DestroyClient(const std::string &remote_engine);
+  Status ImportRemoteMD(const ClientConfig &config, const EngineMd &md,
+                        const std::vector<MemHandleInfo> &mem_info_list);
   void RegisterTransferReq(const TransferReq &req, const ClientPtr &client, const void *user_data);
   void EraseTransferReq(const TransferReq &req);
   std::vector<TransferReqInfo> GetOrderedReqs(size_t max_count);
   bool IsEmpty() const;
+  Status RegisterMem(const MemHandleInfo &mem_info);
   Status DeregisterMem(MemHandle mem_handle);
 
  private:
@@ -97,6 +100,10 @@ class ClientManager {
   Status FinishEvict(const std::string &remote_engine, const std::vector<std::string> &victims);
   std::shared_ptr<std::mutex> GetClientMutex(const std::string &remote_engine);
   void DestroyClientMutex(const std::string &remote_engine);
+  // 取池中链路；空闲死链销毁后返回空。
+  Status GetUsableClient(const std::string &remote_engine, ClientPtr &client);
+  // 在链路上执行导入；忙拒绝原样上抛，地址冲突保留链路，其余失败销毁，被并发移除则兜底销毁。
+  Status ImportOnLink(const ClientConfig &config, const EngineMd &md, const ClientPtr &existing);
   void SendHeartbeat();
   void EraseTransferReqLocked(const TransferReq &req);
   void EraseReqIndexByClient(const ClientPtr &client);

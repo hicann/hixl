@@ -14,6 +14,7 @@
 #include "common/hixl_log.h"
 #include "common/hixl_utils.h"
 #include "common/scope_guard.h"
+#include "cs/hixl_cs_client.h"
 #include "engine/client_handler_config_helper.h"
 
 namespace hixl {
@@ -57,6 +58,22 @@ Status DirectMultiChannelHandler::Connect(uint32_t timeout_ms) {
   }
   is_connected_ = true;
   return SUCCESS;
+}
+
+Status DirectMultiChannelHandler::Disconnect() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!is_connected_) {
+    return SUCCESS;
+  }
+  Status first_error = SUCCESS;
+  for (HixlClientHandle handle : dispatcher_.Handles()) {
+    const Status ret = static_cast<Status>(static_cast<hixl::HixlCSClient *>(handle)->Disconnect());
+    if (ret != SUCCESS && first_error == SUCCESS) {
+      first_error = ret;
+    }
+  }
+  is_connected_ = false;
+  return first_error;
 }
 
 Status DirectMultiChannelHandler::RegisterMem(const MemHandleInfo &mem_info) {

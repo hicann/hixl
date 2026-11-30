@@ -94,6 +94,8 @@ struct GlobalResourceConfig {
   TlsConfig tls_config;
   std::optional<std::string> local_comm_res_path;  // local_comm_res JSON file path
   std::optional<std::string> topo_file_path;       // hardware topo JSON path for auto-gen
+  std::optional<std::string> listen_info;
+  std::optional<int32_t> connect_timeout_ms;
 };
 
 class HixlOptions {

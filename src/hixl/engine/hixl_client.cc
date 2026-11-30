@@ -156,6 +156,10 @@ Status HixlClient::RegisterMem(const std::vector<MemHandleInfo> &mem_info_list) 
   for (const auto &mi : mem_info_list) {
     HIXL_CHK_STATUS_RET(client_handler_->RegisterMem(mi));
   }
+  if (is_connected_) {
+    // 活链路上新增的注册：handler 已收到，传输通道需重连后才会拉取。失败推送不置脏。
+    local_mem_changed_ = true;
+  }
   return SUCCESS;
 }
 
@@ -167,6 +171,59 @@ Status HixlClient::DeregisterMem(MemHandle mem_handle) {
   HIXL_CHK_STATUS_RET(client_handler_->DeregisterMem(mem_handle), "HixlClient deregister memory failed, mem_handle:%p",
                       mem_handle);
   return SUCCESS;
+}
+
+bool HixlClient::MatchesDialAddr(const std::string &listen_info) const {
+  std::string ip;
+  std::string dialed_ip;
+  int32_t port = 0;
+  return ParseListenInfo(listen_info, ip, port) == SUCCESS && CanonicalizeIp(ip, ip) == SUCCESS &&
+         CanonicalizeIp(server_ip_, dialed_ip) == SUCCESS && ip == dialed_ip &&
+         port == static_cast<int32_t>(server_port_);
+}
+
+Status HixlClient::Disconnect() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!is_connected_) {
+    return SUCCESS;
+  }
+  ClearTransferReqs();
+  Status ret = (client_handler_ != nullptr) ? client_handler_->Disconnect() : SUCCESS;
+  is_connected_ = false;
+  return ret;
+}
+
+Status HixlClient::ImportRemoteMD(uint32_t timeout_ms, const EngineMd &md) {
+  if (!MatchesDialAddr(md.listen_info)) {
+    HIXL_LOGE(PARAM_INVALID, "[HixlClient] md listen_info:%s differs from the dialed address %s:%u, remote_engine:%s",
+              md.listen_info.c_str(), server_ip_.c_str(), server_port_, remote_engine_.c_str());
+    return PARAM_INVALID;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    // 本端无未同步到通道的增量注册，且远端集合未变（首次导入只落基线）：不重建。
+    if (!local_mem_changed_ && is_connected_ && (!imported_mem_.has_value() || *imported_mem_ == md.mem)) {
+      imported_mem_ = md.mem;
+      return SUCCESS;
+    }
+  }
+  AcquireUse();
+  HIXL_DISMISSABLE_GUARD(use_guard, [this]() { ReleaseUse(); });
+  HIXL_EVENT("[HixlClient] rebuild link, remote_engine:%s", remote_engine_.c_str());
+  // 本端增量已在注册时推送到链路，重建只需重连让新通道拉取最新登记表。
+  const Status rebuild_ret = [&]() -> Status {
+    HIXL_CHK_STATUS_RET(Disconnect(), "HixlClient disconnect before rebuild failed, remote_engine:%s",
+                        remote_engine_.c_str());
+    HIXL_CHK_STATUS_RET(Connect(timeout_ms), "HixlClient reconnect failed, remote_engine:%s", remote_engine_.c_str());
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      local_mem_changed_ = false;
+      imported_mem_ = md.mem;
+    }
+    return SUCCESS;
+  }();
+  // PARAM_INVALID 仅表示地址冲突，重建失败一律归一为 FAILED。
+  return rebuild_ret == PARAM_INVALID ? FAILED : rebuild_ret;
 }
 
 Status HixlClient::Connect(uint32_t timeout_ms) {

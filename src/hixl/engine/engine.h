@@ -18,6 +18,7 @@
 #include "hixl/hixl_types.h"
 #include "hixl_options.h"
 #include "common/ctrl_msg_plugin.h"
+#include "common/hixl_log.h"
 
 namespace hixl {
 using CallbackProcessor =
@@ -62,6 +63,20 @@ class Engine {
   virtual Status GetNotifies(std::vector<NotifyDesc> &notifies) = 0;
 
   virtual Status RegisterCallbackProcessor(int32_t msg_type, CallbackProcessor processor) = 0;
+
+  // Default UNSUPPORTED keeps CommEngine/ADXL untouched.
+  virtual Status ExportLocalMD(std::string &md) {
+    (void)md;
+    HIXL_LOGE(UNSUPPORTED, "ExportLocalMD is unsupported by this engine.");
+    return UNSUPPORTED;
+  }
+
+  virtual Status ImportRemoteMD(const std::string &md, std::string &remote_engine) {
+    (void)md;
+    (void)remote_engine;
+    HIXL_LOGE(UNSUPPORTED, "ImportRemoteMD is unsupported by this engine.");
+    return UNSUPPORTED;
+  }
 
  protected:
   std::string local_engine_;

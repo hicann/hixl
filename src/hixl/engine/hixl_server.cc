@@ -130,7 +130,7 @@ Status SendNotifyAck(const CtrlMsgPluginPtr &connection, Status result) {
 
 Status HixlServer::Initialize(const std::string &ip, int32_t port,
                               const std::vector<EndpointConfig> &data_endpoint_config_list,
-                              const GlobalResourceConfig &global_config) {
+                              const GlobalResourceConfig &global_config, bool listen) {
   data_endpoint_config_list_ = data_endpoint_config_list;
   std::vector<EndpointDesc> data_end_point_list;
   for (const auto &it : data_endpoint_config_list) {
@@ -161,11 +161,17 @@ Status HixlServer::Initialize(const std::string &ip, int32_t port,
                              server_handle_ = nullptr;
                            }
                          }));
-  if (port > 0) {
+  if (port > 0 || listen) {
     HIXL_CHK_STATUS_RET(RegisterProcessors(), "Failed to register processors.");
   }
   HIXL_DISMISS_GUARD(fail_guard);
   return SUCCESS;
+}
+
+Status HixlServer::GetListenPort(uint32_t &port) const {
+  HIXL_CHECK_NOTNULL(server_handle_);
+  // Internal access to HixlCSServer
+  return static_cast<HixlCSServer *>(server_handle_)->GetListenPort(port);
 }
 
 Status HixlServer::RegisterMem(const MemDesc &mem, MemType type, MemHandle &mem_handle) {

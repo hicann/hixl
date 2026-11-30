@@ -566,6 +566,24 @@ Status HixlCSClient::InitRdmaRetryConfig() {
   return SUCCESS;
 }
 
+Status HixlCSClient::Disconnect() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  auto ctx_guard = GetContextGuard();
+  (void)ctx_guard;
+  if (!is_connected_) {
+    return SUCCESS;
+  }
+  // Tears down the transport handle only; the channel stays initialized so Connect can be retried.
+  Status ret = SUCCESS;
+  if (client_channel_ != nullptr) {
+    ret = client_channel_->Disconnect();
+  }
+  // CtrlMsgPlugin cannot be reused after close; Connect recreates it.
+  CloseSocket();
+  is_connected_ = false;
+  return ret;
+}
+
 Status HixlCSClient::GetRemoteMemImpl(uint32_t timeout_ms, CommMem **remote_mem_list, char ***mem_tag_list,
                                       uint32_t *list_num) {
   HIXL_CHECK_NOTNULL(local_endpoint_);

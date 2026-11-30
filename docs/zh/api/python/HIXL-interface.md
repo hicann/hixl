@@ -63,7 +63,7 @@ initialize(local_engine: str, options: Dict[str, str] = {}) -> int
 
 | 参数名称 | 数据类型 | 取值说明 |
 | --- | --- | --- |
-| local_engine | str | HIXL标识，在所有参与建链的范围内需要确保唯一。如果是ipv4，格式为host\_ip:host\_port或host\_ip。如果是ipv6，格式为[host\_ip]:host\_port或[host\_ip]。不建议配置为回环IP，在多个HIXL交互场景，回环IP容易冲突。<br>当设置host\_port且host\_port>0时代表当前HIXL作为Server端，需要对配置端口进行侦听。如果没设置host\_port或者host\_port<=0代表是Client，不启动侦听。 |
+| local_engine | str | HIXL标识，在所有参与建链的范围内需要确保唯一。如果是ipv4，格式为host\_ip:host\_port或host\_ip。如果是ipv6，格式为[host\_ip]:host\_port或[host\_ip]。不建议配置为回环IP，在多个HIXL交互场景，回环IP容易冲突。<br>当设置host\_port且host\_port>0时代表当前HIXL作为Server端，需要对配置端口进行侦听。如果没设置host\_port或者host\_port<=0代表是Client，不启动侦听。<br>named engine：传入非ip:port格式的唯一字符串（如node-0；IPv6 地址形式 [ip] 或 [ip]:port 视为地址），未配置 connect_config.listen_info 时初始化自动探测IP并自动分配端口，始终作为Server端侦听，实际地址通过export\_local\_md导出；名字不含':'、'/'、空格、制表符及控制字符，长度1~255字节；可通过GlobalResourceConfig的connect\_config.listen\_info指定侦听地址。 |
 | options | Dict[str, str] | HIXL初始化参数字典（key-value均为字符串）。支持的选项及取值见 [options选项说明](#options选项说明)。 |
 
 <a id="options选项说明"></a>
@@ -222,6 +222,8 @@ options = {
 | channel_pool.max_channel | 数字或数字字符串 | 可选 | 最大链路个数，详见 [channel_pool](#grc_channel_pool)。 |
 | channel_pool.high_waterline | 数字或数字字符串 | 可选 | 链路回收高水位阈值，仅通信域模式，详见 [channel_pool](#grc_channel_pool)。 |
 | channel_pool.low_waterline | 数字或数字字符串 | 可选 | 链路回收低水位阈值，仅通信域模式，详见 [channel_pool](#grc_channel_pool)。 |
+| connect_config.listen_info | 字符串 | 可选 | named engine 的侦听地址，端口 [1,65535]，建议使用非通配、非回环、非链路本地的地址，详见 [connect_config](#grc_connect_config)。 |
+| connect_config.timeout | 整数或数字字符串 | 可选 | 内部隐式建链的超时时间（ms），[1,3600000]，默认 3000，`TransferSync` 未配置时沿用其 `timeout_in_millis` 入参，详见 [connect_config](#grc_connect_config)。 |
 | tls_config.cert_file | 字符串 | TLS启用时必选 | 控制面TCP TLS证书文件路径，详见 [tls_config](#grc_tls_config)。 |
 | tls_config.key_pem | 字符串 | TLS启用时必选 | 控制面TCP TLS私钥PEM内容，单份内容最大64KB，超过时返回参数错误，详见 [tls_config](#grc_tls_config)。 |
 | tls_config.ca_file | 字符串 | TLS启用时必选 | 用于校验对端证书的CA文件路径，详见 [tls_config](#grc_tls_config)。 |
@@ -532,6 +534,11 @@ options = {
     "topo_file_path": "/path/to/topo.json"
 }
 ```
+
+<a id="grc_connect_config"></a>
+
+- **connect_config.listen_info**：named engine 的侦听地址，格式 `ip:port`（IPv6 为 `[ip]:port`），端口必须为 [1,65535]，端口 0 返回参数错误；建议使用非通配（`0.0.0.0`/`::`）、非回环（`127.x`/`::1`）、非链路本地（`169.254.x`/`fe80:`）的地址，否则对端可能无法拨通。不配置时自动探测 IP（优先物理网卡、同优先级内 IPv4 优先，均不可用时才使用虚拟网卡）并自动分配端口。仅 named engine 生效，ip:port 形式的引擎或 CommEngine 配置该字段返回 PARAM_INVALID。
+- **connect_config.timeout**：内部隐式建链（`TransferSync` / `TransferAsync` 自动建链、`ImportRemoteMD` 内部建链）的超时时间，单位 ms，取值范围 [1, 3600000]，默认 3000；`TransferSync` 未配置时沿用其 `timeout_in_millis` 入参。`Connect` 接口的显式 `timeout_in_millis` 入参不受本配置影响。仅 HixlEngine 生效，CommEngine 配置该字段返回 PARAM_INVALID。
 
 <a id="option_local_comm_res"></a>
 
@@ -1154,6 +1161,7 @@ ret = engine.transfer_sync("127.0.0.1:16001", hixl.TransferOp.READ, op_descs, ti
   - Atlas A3系列产品
   <!-- end id23 -->
   <!-- end id21 -->
+- 开启自动建链时，建链阶段的超时时间由 `connect_config.timeout` 配置，未配置时使用本接口的 `timeout_in_millis`；`timeout_in_millis` 同时也是传输阶段的超时时间。
   <!-- npu="A3,910b" id24 -->
 - 系统默认开启中转内存池，在开启中转内存池情况下，op\_desc中本地内存和远端内存有一个未注册就会判断为需要走中转传输模式，且没有注册过的内存判断为Host内存，用户需保证地址合法。该约束支持的型号如下：
   <!-- npu="910b" id25 -->
@@ -1418,3 +1426,88 @@ supports_auto_connect = (value == hixl.FEATURE_SUPPORTED)
 **约束说明**
 
 - 模块级函数，不依赖Hixl实例。
+
+## export\_local\_md
+
+**功能说明**
+
+导出本端引擎元数据（JSON 格式：version、engine_name、listen_info、mem），供对端通过 import\_remote\_md 导入。mem 为本端当前全部已注册内存的列表，每项为 {addr, size}；未注册任何内存时为空数组。
+
+**函数原型**
+
+```python
+  ret, md = engine.export_local_md()
+```
+
+**参数说明**
+
+本接口无输入参数。
+
+**调用示例**
+
+```python
+  engine = hixl.Hixl()
+  ret = engine.initialize("node-A", options)
+  ret, md = engine.export_local_md()
+  # md: {"version":"1.0","engine_name":"node-A","listen_info":"10.0.0.12:38521",
+  #       "mem":[{"addr":"0x7f0000001000","size":1048576}]}
+```
+
+**返回值说明**
+
+- ret：状态码。成功为 SUCCESS；未处于监听状态时返回 UNSUPPORTED。
+- md：导出的元数据 JSON 字符串。
+
+**约束说明**
+
+- 需先调用 initialize；未处于监听状态时返回 UNSUPPORTED；本端已注册内存超过 4096 条时返回参数错误。
+- md 为 JSON 字符串，可经应用控制面传递给对端。
+- named engine 仅 hixl\_cs 引擎支持。
+  <!-- npu="910b" id88 -->
+  - Atlas A2系列产品：需通过 EnableUbMem/LocalCommRes(1.3)/protocol_desc/BufferPool=0:0 选中 hixl_cs；若依赖自动生成 endpoint，local_engine 仍需为 IP（此时请使用 ip:port 格式）。
+  <!-- end id88 -->
+
+## import\_remote\_md
+
+**功能说明**
+
+导入远端引擎元数据并建立或复用链路，使本端可访问对端注册的内存；需要重新同步远端内存时断链重建（后续版本将支持活链路增量导入）。
+
+**函数原型**
+
+```python
+  ret, remote_engine = engine.import_remote_md(md)
+```
+
+**参数说明**
+
+| 参数名称 | 数据类型 | 取值说明 |
+| --- | --- | --- |
+| md | str | 远端通过 export\_local\_md 导出的元数据。 |
+
+**调用示例**
+
+```python
+  ret, remote_engine = engine_b.import_remote_md(md)
+  desc = hixl.TransferOpDesc(local_addr=local_addr, remote_addr=remote_addr, len=length)
+  ret = engine_b.transfer_sync(remote_engine, hixl.WRITE, [desc], 3000)
+```
+
+**返回值说明**
+
+- ret：状态码。成功为 SUCCESS；参数错误返回 PARAM\_INVALID；其他失败返回相应错误码，详见约束说明。
+- remote\_engine：解析出的远端引擎名，后续传输以其为目标。
+
+**约束说明**
+
+- 需先调用 initialize；不暴露超时参数，内部建链超时由 `connect_config.timeout` 配置，未配置时为 3000 ms；调用方需自行保证本接口与 connect/disconnect 不在同一引擎上并发调用。
+- md 非法、自导入返回参数错误；未知字段忽略（前向兼容），version 须为 `1.0`；链路存活时 listen\_info 与链路拨号地址不一致（含首次导入前已按该引擎名建链的情况）返回参数错误，需先 disconnect 清理旧链路，再 import\_remote\_md 新 md 恢复。
+- md 长度不超过 1 MB，`mem` 条目数不超过 4096，`engine\_name` 须满足引擎名规则（ip:port 地址形式，或不含 ':'、'/'、空格、制表符及控制字符的 1~255 字节名字）；不满足时返回 PARAM\_INVALID。
+- 链路存活且 md 的 listen\_info、mem 均未变化、链路建立后本端未注册新内存时，本接口直接返回成功，不重建链路，在途传输不受影响；否则（mem 变化、建链后本端注册了新内存）断链重连（只重建传输通道，已注册内存保留；本端增量已在注册时推送到链路）并重新同步远端内存；链路有未完成的在途异步传输（或处于链路池占用中）时返回 `FAILED`、不重建链路、不中断在途任务，待其到达终态后重新调用。mem 按集合比较，与条目顺序无关。
+- 链路已失效时（如对端重启后换了地址），本接口会先清理该失效链路，再按新 md 重建，无需手动 disconnect；正在传输或建链中的链路视为存活。
+- 导入的元数据保留至引擎 finalize；对端持续使用新引擎名（如带序号滚动重启）时保留的元数据不断累积，长跑进程需控制引擎生命周期。
+- 对端注册或注销内存后，需由对端重新调用 export\_local\_md 并重新分发 md；否则本端无法感知变化，对其新内存的传输在提交时返回 PARAM\_INVALID（memory is not registered）。
+- named engine 仅 hixl\_cs 引擎支持。
+  <!-- npu="910b" id87 -->
+  - Atlas A2系列产品：需通过 EnableUbMem/LocalCommRes(1.3)/protocol_desc/BufferPool=0:0 选中 hixl_cs；若依赖自动生成 endpoint，local\_engine 仍需为 IP（此时请使用 ip:port 格式）。
+  <!-- end id87 -->

@@ -15,7 +15,14 @@
 namespace hixl {
 Status CommEngine::Initialize(const HixlOptions &options) {
   HIXL_CHK_STATUS_RET(options.CheckSupportedOptions(GetSupportedOptionKeys()), "[CommEngine] Unsupported option");
+  // connect_config.* are HixlEngine-only
   const auto &grc = options.GlobalResourceCfgRef();
+  if (grc.has_value()) {
+    HIXL_CHK_BOOL_RET_STATUS(!grc->listen_info.has_value(), PARAM_INVALID,
+                             "[CommEngine] connect_config.listen_info is only valid for named engine (HixlEngine).");
+    HIXL_CHK_BOOL_RET_STATUS(!grc->connect_timeout_ms.has_value(), PARAM_INVALID,
+                             "[CommEngine] connect_config.timeout is only valid for HixlEngine.");
+  }
   hixl::TlsConfig tls_config = grc.has_value() ? grc->tls_config : hixl::TlsConfig{};
   const Status ret = adxl_inner_engine_.Initialize(options.RawOptions(), tls_config);
   tls_config.WipeKey();

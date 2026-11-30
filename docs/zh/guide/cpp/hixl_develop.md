@@ -126,6 +126,33 @@ HIXL（Huawei Xfer Library）即昇腾单边通信库，面向集群场景提供
 
 更多异常处理请参考HIXL错误码。
 
+#### named engine 与元数据交换
+
+以唯一字符串（非 `ip:port` 格式，如 `node-0`）作为引擎标识初始化 HIXL 时，未配置 `connect_config.listen_info` 会先探测本机可拨号 IP，再自动分配侦听端口；`ExportLocalMD` / `ImportRemoteMD` 用于交换引擎名、实际侦听地址与已注册内存列表，Import 侧据此建链并同步远端内存。
+
+```cpp
+Hixl server;
+server.Initialize("node-A", {});           // named engine：自动探测 IP 并分配端口
+AscendString md;
+server.ExportLocalMD(md);                  // md 经应用控制面传给对端
+// md: {"version":"1.0","engine_name":"node-A","listen_info":"10.0.0.12:38521","mem":[...]}
+
+Hixl client;
+client.Initialize("node-B", {});
+AscendString remote_engine;
+client.ImportRemoteMD(md, remote_engine);  // remote_engine == "node-A"，之后可按名传输
+```
+
+约束：
+
+- named engine 仅 HixlEngine（hixl_cs）支持；`connect_config.listen_info`（端口 [1,65535]）仅 named engine 生效，ip:port 引擎配置该字段返回参数错误。
+  <!-- npu="910b" id4 -->
+  - Atlas A2系列产品：需通过 EnableUbMem/LocalCommRes(1.3)/protocol_desc/BufferPool=0:0 选中 hixl_cs；若依赖自动生成 endpoint，local_engine 仍需为 IP（此时请使用 ip:port 格式）。
+  <!-- end id4 -->
+- 重复 Import 同一份元数据、mem 未变且建链后本端未新增内存时直接返回，链路与在途传输不受影响；mem 变化、建链后本端注册了新内存时断链重连（同一个 Client 对象，只重建传输通道；已注册内存保留，本端增量已在注册时推送到链路）并重新同步远端内存；链路有未完成的在途异步传输时返回 `FAILED`、不重建、不中断在途任务，待其到达终态后重新调用。
+- 链路失效（如对端重启）时先清理再按新 md 重建；存活链路的拨号地址与 md 的 listen_info 不一致时返回参数错误，需先 Disconnect 再导入。元数据是导出时刻的快照，远端注册或注销内存后须重新 ExportLocalMD 并重新分发。
+- 参数、错误码与完整约束（md 长度 1 MB、mem 条目 4096、engine_name 规则、`connect_config.timeout` 等）见 HIXL-interface 的 ExportLocalMD / ImportRemoteMD 章节。
+
 #### 断链
 
 **功能介绍**

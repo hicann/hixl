@@ -14,6 +14,7 @@
 #include "common/hixl_log.h"
 #include "common/transfer_config.h"
 #include "common/hixl_utils.h"
+#include "cs/hixl_cs_client.h"
 #include "engine/client_handler_config_helper.h"
 #include "engine/endpoint_generator/endpoint_generator.h"
 
@@ -68,6 +69,16 @@ Status DirectClientHandler::Connect(uint32_t timeout_ms) {
   } else {
     HIXL_LOGE(ret, "DirectClientHandler connect failed, ret: %d", ret);
   }
+  return ret;
+}
+
+Status DirectClientHandler::Disconnect() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!is_connected_) {
+    return SUCCESS;
+  }
+  Status ret = static_cast<Status>(static_cast<hixl::HixlCSClient *>(handle_)->Disconnect());
+  is_connected_ = false;
   return ret;
 }
 

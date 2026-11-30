@@ -15,6 +15,8 @@
 
 #include "hixl_engine.h"
 #include "hixl_options.h"
+#include "common/hixl_utils.h"
+#include "engine/engine_md.h"
 #include "engine/endpoint_generator/endpoint_generator.h"
 #include "common/hixl_checker.h"
 #include "common/hixl_log.h"
@@ -27,7 +29,6 @@
 
 namespace hixl {
 namespace {
-constexpr int32_t kAutoConnectTimeout = 3000;
 constexpr const char BUFFER_POOL_DISABLED[] = "0:0";
 
 // 是否真的加过计数由 ClientManager 按 max_channel 决定。未配置时 transfer_use 保持 false。
@@ -41,6 +42,7 @@ struct TransferUseGuard {
     }
   }
 };
+
 }  // namespace
 
 bool HixlEngine::IsInitialized() const {
@@ -50,14 +52,90 @@ bool HixlEngine::IsInitialized() const {
 Status HixlEngine::InitServer() {
   std::string ip;
   int32_t port = 0;
-  HIXL_CHK_STATUS_RET(ParseListenInfo(local_engine_, ip, port),
-                      "[HixlEngine] Failed to parse ip and port, local_engine should be in form as below: "
-                      "ipv4 should be 'host_ip:host_port' or 'host_ip' "
-                      "ipv6 should be '[host_ip]:host_port' or '[host_ip]' "
-                      "current local_engine:%s",
-                      local_engine_.c_str());
-  HIXL_CHK_STATUS_RET(server_.Initialize(ip, port, endpoint_list_, global_config_),
+  if (EngineMd::ParseEngineAddress(local_engine_, ip, port)) {
+    HIXL_CHK_BOOL_RET_STATUS(!global_config_.listen_info.has_value(), PARAM_INVALID,
+                             "[HixlEngine] listen_info option is only valid for named engine, local_engine:%s.",
+                             local_engine_.c_str());
+    listen_enabled_ = (port > 0);
+  } else {
+    listen_enabled_ = true;
+    if (global_config_.listen_info.has_value()) {
+      HIXL_CHK_STATUS_RET(EngineMd::ParseListenInfoRequirePort(global_config_.listen_info.value(), ip, port),
+                          "[HixlEngine] Failed to parse listen_info option:%s.",
+                          global_config_.listen_info.value().c_str());
+    } else {
+      HIXL_CHK_STATUS_RET(EngineMd::GetLocalHostIp(ip),
+                          "[HixlEngine] No available non-loopback IPv4/IPv6 interface for named engine:%s.",
+                          local_engine_.c_str());
+    }
+  }
+  listen_ip_ = ip;
+  actual_port_ = port;
+  HIXL_CHK_STATUS_RET(server_.Initialize(ip, port, endpoint_list_, global_config_, listen_enabled_),
                       "[HixlEngine] Failed to initialize HixlEngine, local_engine:%s", local_engine_.c_str());
+  if (listen_enabled_ && port == 0) {
+    uint32_t listened_port = 0U;
+    HIXL_CHK_STATUS_RET(server_.GetListenPort(listened_port),
+                        "[HixlEngine] Failed to read back listening port, local_engine:%s.", local_engine_.c_str());
+    HIXL_CHK_BOOL_RET_STATUS(listened_port > 0U, FAILED, "[HixlEngine] Listening port readback got 0, local_engine:%s.",
+                             local_engine_.c_str());
+    actual_port_ = static_cast<int32_t>(listened_port);
+  }
+  return SUCCESS;
+}
+
+Status HixlEngine::ExportLocalMD(std::string &md) {
+  HIXL_CHK_STATUS_RET(CheckInitialized(), "[HixlEngine] Failed to export local md, engine is not initialized");
+  HIXL_CHK_BOOL_RET_STATUS(listen_enabled_, UNSUPPORTED,
+                           "[HixlEngine] ExportLocalMD requires a listening engine, local_engine:%s.",
+                           local_engine_.c_str());
+  const bool is_ipv6 = listen_ip_.find(':') != std::string::npos;
+  const std::string listen_info = (is_ipv6 ? "[" + listen_ip_ + "]" : listen_ip_) + ":" + std::to_string(actual_port_);
+  EngineMd engine_md{kEngineMdVersion, local_engine_, listen_info, {}};
+  {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    engine_md.mem.reserve(mem_map_.size());
+    for (const auto &entry : mem_map_) {
+      engine_md.mem.push_back(EngineMdMem{entry.second.mem.addr, entry.second.mem.len});
+    }
+  }
+  HIXL_CHK_BOOL_RET_STATUS(engine_md.mem.size() <= kMaxEngineMdMemCount, PARAM_INVALID,
+                           "[HixlEngine] Failed to export local md, registered memory count:%zu exceeds the "
+                           "import limit:%zu, local_engine:%s.",
+                           engine_md.mem.size(), kMaxEngineMdMemCount, local_engine_.c_str());
+  HIXL_CHK_STATUS_RET(engine_md.Serialize(md), "[HixlEngine] Failed to serialize engine md.");
+  HIXL_EVENT("[HixlEngine] export local md success, local_engine:%s, listen_info:%s, mem_count:%zu",
+             local_engine_.c_str(), listen_info.c_str(), engine_md.mem.size());
+  return SUCCESS;
+}
+
+Status HixlEngine::ImportRemoteMD(const std::string &md, std::string &remote_engine) {
+  HIXL_CHK_STATUS_RET(CheckInitialized(), "[HixlEngine] Failed to import remote md, engine is not initialized");
+  EngineMd parsed;
+  HIXL_CHK_STATUS_RET(EngineMd::Deserialize(md, parsed), "[HixlEngine] Failed to deserialize remote md.");
+  HIXL_CHK_BOOL_RET_STATUS(parsed.engine_name != local_engine_, PARAM_INVALID,
+                           "[HixlEngine] Do not support importing self md, engine:%s.", local_engine_.c_str());
+  remote_engine = parsed.engine_name;
+  auto with_context = aclrt_context_.GetContextGuard();
+  ClientConfig config{};
+  BuildClientConfig(AscendString(parsed.engine_name.c_str()), config, GetConnectTimeoutMs(), false);
+  config.server_addr = parsed.listen_info;
+  std::vector<MemHandleInfo> mem_info_list;
+  {
+    // 锁内完成导入：与 RegisterMem/DeregisterMem 互斥，保证增量推送不漏正在建链的链路。
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    CopyMemInfoListLocked(mem_info_list);
+    HIXL_CHK_STATUS_RET(client_manager_.ImportRemoteMD(config, parsed, mem_info_list),
+                        "[HixlEngine] Failed to import remote engine:%s, dial_addr:%s", parsed.engine_name.c_str(),
+                        parsed.listen_info.c_str());
+  }
+  {
+    // 导入成功才登记：失败/地址冲突不留地址，重新导入即可。
+    std::unique_lock<std::shared_mutex> lock(mutex_);
+    remote_listen_addrs_[parsed.engine_name] = parsed.listen_info;
+  }
+  HIXL_EVENT("[HixlEngine] import remote md success, local_engine:%s, remote_engine:%s, listen_info:%s",
+             local_engine_.c_str(), parsed.engine_name.c_str(), parsed.listen_info.c_str());
   return SUCCESS;
 }
 
@@ -78,6 +156,8 @@ Status HixlEngine::Initialize(const HixlOptions &options) {
   HIXL_CHK_BOOL_RET_STATUS(!IsInitialized(), FAILED, "[HixlEngine] Engine is already initialized");
   global_config_ = options.GlobalResourceCfgRef().value_or(GlobalResourceConfig{});
   HIXL_MAKE_GUARD(wipe_tls_key, ([this]() { global_config_.tls_config.WipeKey(); }));
+  HIXL_CHK_STATUS_RET(EngineMd::CheckEngineName(local_engine_), "[HixlEngine] Invalid local_engine:%s.",
+                      local_engine_.c_str());
   std::string local_comm_res;
   HIXL_CHK_STATUS_RET(EndpointGenerator::BuildEndpointList(options, local_engine_, local_comm_res, endpoint_list_),
                       "[HixlEngine] Failed to build endpoint list from options");
@@ -121,7 +201,19 @@ Status HixlEngine::RegisterMem(const MemDesc &mem, MemType type, MemHandle &mem_
                       "[HixlEngine] Failed to register mem, type:%s, addr:0x%lx, size:%zu bytes",
                       MemTypeToString(type).c_str(), mem.addr, mem.len);
   if (mem_map_.find(mem_handle) == mem_map_.end()) {
-    mem_map_.emplace(mem_handle, MemHandleInfo{mem_handle, mem, type});
+    const MemHandleInfo mem_info{mem_handle, mem, type};
+    const Status push_ret = client_manager_.RegisterMem(mem_info);
+    if (push_ret != SUCCESS) {
+      // manager 已回退链路侧登记；引擎侧不提交登记簿、撤销 endpoint，注册可整体重试。
+      (void)server_.DeregisterMem(mem_handle);
+      HIXL_LOGE(push_ret,
+                "[HixlEngine] Failed to push registered memory to clients, rolled back, mem_handle:%p, type:%s, "
+                "addr:0x%lx",
+                mem_handle, MemTypeToString(type).c_str(), mem.addr);
+      mem_handle = nullptr;
+      return push_ret;
+    }
+    mem_map_.emplace(mem_handle, mem_info);
   }
   HIXL_EVENT("[HixlEngine] register mem success, local_engine:%s, type:%s, addr:0x%lx, len:%zu, handle:%p",
              local_engine_.c_str(), MemTypeToString(type).c_str(), mem.addr, mem.len, mem_handle);
@@ -218,7 +310,9 @@ Status HixlEngine::TransferSync(const AscendString &remote_engine, TransferOp op
   ClientPtr client_ptr;
   bool transfer_use = false;
   const TransferUseGuard release{&transfer_use, &client_ptr};
-  HIXL_CHK_STATUS_RET(AutoConnect(remote_engine, timeout_in_millis, client_ptr, transfer_use),
+  // The implicit connect honors connect_config.timeout; without it the call's own timeout applies.
+  const int32_t connect_timeout = GetConnectTimeoutMs(timeout_in_millis);
+  HIXL_CHK_STATUS_RET(AutoConnect(remote_engine, connect_timeout, client_ptr, transfer_use),
                       "[HixlEngine] Failed to auto connect before TransferSync, local_engine:%s, remote_engine:%s",
                       local_engine_.c_str(), remote_engine.GetString());
   HixlProfType type = (operation == READ ? HixlProfType::HixlOpBatchRead : HixlProfType::HixlOpBatchWrite);
@@ -227,7 +321,7 @@ Status HixlEngine::TransferSync(const AscendString &remote_engine, TransferOp op
   if (ret != SUCCESS) {
     HIXL_LOGE(ret, "[HixlEngine] Failed to TransferSync, local_engine:%s, remote_engine:%s, timeout:%d ms",
               local_engine_.c_str(), remote_engine.GetString(), timeout_in_millis);
-    HIXL_CHK_STATUS_RET(AutoDisconnect(remote_engine.GetString(), timeout_in_millis),
+    HIXL_CHK_STATUS_RET(AutoDisconnect(remote_engine.GetString(), connect_timeout),
                         "[HixlEngine] Failed to disconnect on error.");
     return ret;
   }
@@ -245,14 +339,14 @@ Status HixlEngine::TransferAsync(const AscendString &remote_engine, TransferOp o
   ClientPtr client_ptr;
   bool transfer_use = false;
   const TransferUseGuard release{&transfer_use, &client_ptr};
-  HIXL_CHK_STATUS_RET(AutoConnect(remote_engine, kAutoConnectTimeout, client_ptr, transfer_use),
+  HIXL_CHK_STATUS_RET(AutoConnect(remote_engine, GetConnectTimeoutMs(), client_ptr, transfer_use),
                       "[HixlEngine] Failed to auto connect before TransferAsync, local_engine:%s, remote_engine:%s",
                       local_engine_.c_str(), remote_engine.GetString());
   Status trans_status = client_ptr->TransferAsync(op_descs, operation, optional_args, req);
   if (trans_status != SUCCESS) {
     HIXL_LOGE(trans_status, "[HixlEngine] Failed to TransferAsync, local_engine:%s, remote_engine:%s",
               local_engine_.c_str(), remote_engine.GetString());
-    HIXL_CHK_STATUS_RET(AutoDisconnect(remote_engine, kAutoConnectTimeout),
+    HIXL_CHK_STATUS_RET(AutoDisconnect(remote_engine, GetConnectTimeoutMs()),
                         "[HixlEngine] Failed to disconnect on error.");
     return trans_status;
   }
@@ -274,7 +368,7 @@ Status HixlEngine::GetTransferStatus(const TransferReq &req, TransferStatus &sta
     HIXL_LOGE(ret, "[HixlEngine] Failed to get status through client, local_engine:%s, req:%p, status:%d",
               local_engine_.c_str(), req, static_cast<int32_t>(status));
     client_manager_.EraseTransferReq(req);
-    HIXL_CHK_STATUS_RET(AutoDisconnect(AscendString(client->GetRemoteEngine().c_str()), kAutoConnectTimeout),
+    HIXL_CHK_STATUS_RET(AutoDisconnect(AscendString(client->GetRemoteEngine().c_str()), GetConnectTimeoutMs()),
                         "[HixlEngine] Failed to disconnect on error.");
     return ret;
   }
@@ -315,7 +409,7 @@ Status HixlEngine::GetTransferStatus(const GetTransferStatusArgs &args, std::vec
       HIXL_LOGE(ret, "[HixlEngine] Failed to get status through client, local_engine:%s, req:%p, status:%d",
                 local_engine_.c_str(), req, static_cast<int32_t>(status));
       if (disconnected_engines.insert(remote_engine).second) {
-        (void)AutoDisconnect(AscendString(remote_engine.c_str()), kAutoConnectTimeout);
+        (void)AutoDisconnect(AscendString(remote_engine.c_str()), GetConnectTimeoutMs());
       }
     }
     if (status != TransferStatus::WAITING) {
@@ -341,6 +435,7 @@ void HixlEngine::Finalize() {
     (void)client_manager_.Finalize();
     server_.Finalize();
     mem_map_.clear();
+    remote_listen_addrs_.clear();
   }
   aclrt_context_.DestroyContext();
   if (was_initialized) {
@@ -401,6 +496,16 @@ void HixlEngine::BuildClientConfig(const AscendString &remote_engine, ClientConf
   config.global_config = global_config_;
   config.global_config.tls_config = TlsConfig{};
   config.is_lazy = is_lazy;
+  // 拨号地址：named engine 取已登记的 md 侦听地址，未登记或 ip:port 引擎回退引擎名。
+  std::optional<std::string> listen_addr;
+  {
+    std::shared_lock<std::shared_mutex> lock(mutex_);
+    const auto it = remote_listen_addrs_.find(remote_engine.GetString());
+    if (it != remote_listen_addrs_.cend()) {
+      listen_addr = it->second;
+    }
+  }
+  config.server_addr = listen_addr.value_or(remote_engine.GetString());
 }
 
 void HixlEngine::CopyMemInfoListLocked(std::vector<MemHandleInfo> &mem_info_list) const {

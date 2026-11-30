@@ -31,6 +31,7 @@ class DirectMultiChannelHandler final : public IClientHandler {
   ~DirectMultiChannelHandler() override = default;
 
   Status Connect(uint32_t timeout_ms) override;
+  Status Disconnect() override;
   Status RegisterMem(const MemHandleInfo &mem_info) override;
   Status DeregisterMem(MemHandle mem_handle) override;
   Status TransferAsync(const std::vector<TransferOpDesc> &op_descs, TransferOp operation, TransferReq &req) override;

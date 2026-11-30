@@ -24,6 +24,7 @@ set(HIXL_TEST_FILES
         proxy/dsmi_proxy_ut.cc
         proxy/ibverbs_proxy_ut.cc
         common/log_macro_ut.cc
+        engine/engine_md_unittest.cc
         cs/endpoint_store_ut.cc
         cs/endpoint_factory_ut.cc
         cs/channel_factory_ut.cc
@@ -43,6 +44,7 @@ set(HIXL_TEST_FILES
         engine/hixl_server_unittest.cpp
         engine/hixl_client_unittest.cc
         engine/hixl_utils_unittest.cc
+        engine/hixl_named_engine_unittest.cc
         engine/hixl_options_unittest.cc
         engine/client_handler_config_helper_ut.cc
         engine/client_handler_factory_ut.cc

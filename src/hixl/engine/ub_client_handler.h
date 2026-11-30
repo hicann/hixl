@@ -33,6 +33,7 @@ class UbClientHandler : public IClientHandler {
   ~UbClientHandler() override = default;
 
   Status Connect(uint32_t timeout_ms) override;
+  Status Disconnect() override;
   Status RegisterMem(const MemHandleInfo &mem_info) override;
   Status DeregisterMem(MemHandle mem_handle) override;
   Status TransferAsync(const std::vector<TransferOpDesc> &op_descs, TransferOp operation, TransferReq &req) override;
@@ -75,6 +76,8 @@ class UbClientHandler : public IClientHandler {
   Status InitLinkPairs(const HandlerCreateArgs &args);
   /** Create 尾段：lazy 字段 + 对端段表 */
   Status InitRemoteState(const HandlerCreateArgs &args);
+  // 重连前用控制连接重拉对端内存映射（remote_segments_ 只在 Create 时建过）
+  Status RefreshRemoteState(uint32_t timeout_ms);
   Status EnsureLinksConnected(const std::vector<CommType> &types, uint32_t timeout_ms);
   /** 每类型可含多个 worker，并行连接 */
   Status ConnectHandles(const std::map<CommType, std::vector<HixlClientHandle>> &handles, uint32_t timeout_ms);
@@ -118,6 +121,8 @@ class UbClientHandler : public IClientHandler {
   bool connect_triggered_ = false;
   std::set<CommType> connected_types_;
   uint32_t connect_timeout_ms_ = 0;
+  CtrlMsgPluginPtr ctrl_connection_;  // 重连前用它重拉对端内存映射
+  bool remote_mem_changed_ = false;   // 置位表示 remote_segments_ 待刷新
 };
 
 }  // namespace hixl

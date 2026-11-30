@@ -84,7 +84,7 @@ Status Initialize(const AscendString &local_engine, const std::map<AscendString,
 
 | 参数名 | 输入/输出 | 描述 |
 | --- | --- | --- |
-| local_engine | 输入 | HIXL标识，在所有参与建链的范围内需要确保唯一。如果是ipv4，格式为host_ip:host_port或host_ip。如果是ipv6，格式为[host_ip]:host_port或[host_ip]。不建议配置为回环IP，在多个HIXL交互场景，回环IP容易冲突。<br>当设置host_port且host_port>0时代表当前HIXL作为Server端，需要对配置端口进行侦听。如果没设置host_port或者host_port<=0代表是Client，不启动侦听。 |
+| local_engine | 输入 | HIXL标识，在所有参与建链的范围内需要确保唯一。如果是ipv4，格式为host_ip:host_port或host_ip。如果是ipv6，格式为[host_ip]:host_port或[host_ip]。不建议配置为回环IP，在多个HIXL交互场景，回环IP容易冲突。<br>当设置host_port且host_port>0时代表当前HIXL作为Server端，需要对配置端口进行侦听。如果没设置host_port或者host_port<=0代表是Client，不启动侦听。<br>named engine：传入非ip:port格式的唯一字符串（如node-0；IPv6 地址形式 [ip] 或 [ip]:port 视为地址），未配置 connect_config.listen_info 时初始化自动探测IP并自动分配端口，始终作为Server端侦听，实际地址通过ExportLocalMD导出；名字不含':'、'/'、空格、制表符及控制字符，长度1~255字节；可通过GlobalResourceConfig的connect_config.listen_info指定侦听地址。 |
 | options | 输入 | HIXL初始化参数字典（key-value均为字符串）。支持的选项及取值见 [options选项说明](#options选项说明)。 |
 
 <a id="options选项说明"></a>
@@ -235,6 +235,8 @@ options[hixl::OPTION_AUTO_CONNECT] = "1";
 | tls_config.ciphers | 字符串 | 可选 | OpenSSL加密套件，仅对TLS 1.2生效，详见 [tls_config](#grc_tls_config)。 |
 | local_comm_res_path | 字符串 | 可选 | 本地通信资源JSON文件路径，与LocalCommRes配套，详见 [local_comm_res_path](#grc_local_comm_res_path)。 |
 | topo_file_path | 字符串 | 可选 | 自动生成LocalCommRes时使用的硬件拓扑JSON文件路径，详见 [topo_file_path](#grc_topo_file_path)。 |
+| connect_config.listen_info | 字符串 | 可选 | named engine 的侦听地址，格式 `ip:port`（IPv6 为 `[ip]:port`），端口必须为 [1,65535]，端口 0 返回参数错误。建议使用非通配（`0.0.0.0`/`::`）、非回环（`127.x`/`::1`）、非链路本地（`169.254.x`/`fe80:`）的地址，否则对端可能无法拨通。仅 named engine 生效，ip:port 形式的引擎或 CommEngine 配置该字段返回 PARAM_INVALID。 |
+| connect_config.timeout | 整数或数字字符串 | 可选 | 内部隐式建链的超时时间，单位 ms，取值范围 [1, 3600000]，默认 3000；`TransferSync` 未配置时沿用其 `timeout_in_millis` 入参。仅 HixlEngine 生效（ip:port 形式的引擎与 named engine 均可配置），CommEngine 配置该字段返回 PARAM_INVALID。 |
 
 **产品支持情况**
 
@@ -1171,6 +1173,7 @@ Status TransferSync(const AscendString &remote_engine,
   - Atlas A3系列产品
   <!-- end id23 -->
   <!-- end id21 -->
+- 开启自动建链时，建链阶段的超时时间由 `connect_config.timeout` 配置，未配置时使用本接口的 `timeout_in_millis`；`timeout_in_millis` 同时也是传输阶段的超时时间。
 - 该接口需要和Initialize运行在同一个线程上，如需切换线程调用该接口，需要在Initialize所在线程调用“aclrtGetCurrentContext”获取context，并在新线程调用“aclrtSetCurrentContext”设置context。
   <!-- npu="A3,910b" id24 -->
 - 系统默认开启中转内存池，在开启中转内存池情况下，op\_desc中本地内存和远端内存有一个未注册就会判断为需要走中转传输模式，且没有注册过的内存判断为Host内存，用户需保证地址合法。该约束支持的型号如下：
@@ -1485,3 +1488,105 @@ bool supports_auto_connect = (value == FEATURE_SUPPORTED);
 
 - 无需调用Initialize即可调用。
 - 静态方法，不依赖Hixl实例。
+
+## ExportLocalMD
+
+**功能说明**
+
+导出本端引擎元数据（JSON 格式：version、engine_name、listen_info、mem），供对端通过 ImportRemoteMD 导入。mem 为本端当前全部已注册内存的列表，每项为 {addr, size}；未注册任何内存时为空数组。
+
+**函数原型**
+
+```cpp
+  Status ExportLocalMD(AscendString &md, const ExportArgs &export_args = {});
+```
+
+**参数说明**
+
+| 参数名称 | 输入/输出 | 取值说明 |
+| --- | --- | --- |
+| md | 输出 | 导出的元数据 JSON 字符串。 |
+| export_args | 输入 | 预留扩展参数，当前不做校验，缺省即可。 |
+
+**调用示例**
+
+```cpp
+  hixl::Hixl engine;
+  std::map<hixl::AscendString, hixl::AscendString> options;
+  options[hixl::OPTION_GLOBAL_RESOURCE_CONFIG] = R"({"connect_config.listen_info":"10.0.0.12:38521"})";
+  (void)engine.Initialize("node-A", options);
+  hixl::AscendString md;
+  Status ret = engine.ExportLocalMD(md);
+  // md: {"version":"1.0","engine_name":"node-A","listen_info":"10.0.0.12:38521",
+  //       "mem":[{"addr":"0x7f0000001000","size":1048576}]}
+```
+
+**返回值说明**
+
+- SUCCESS：成功。
+- UNSUPPORTED：引擎未处于监听状态。
+- 其他：失败，返回相应错误码。
+
+**约束说明**
+
+- 需先调用 Initialize；未处于监听状态（如 ip:port 形式的引擎仅传 ip 未传端口）时返回 UNSUPPORTED。
+- 本端已注册内存超过 4096 条时返回 PARAM_INVALID。
+- named engine（local_engine 传非 ip:port 格式的唯一字符串；IPv6 地址形式 `[ip]` 或 `[ip]:port` 视为地址）在未配置 `connect_config.listen_info` 时，初始化自动探测 IP（优先物理网卡、同优先级内 IPv4 优先，均不可用时才使用虚拟网卡；回环、链路本地与未指定地址不会被选中）并自动分配端口（端口 0），实际端口以本接口导出的 listen_info 为准。
+- `GlobalResourceConfig` 新增 `connect_config.listen_info` 配置（格式 ip:port，端口必须为 [1,65535]，端口 0 返回参数错误），仅 named engine 生效；ip:port 形式的引擎配置该字段返回 PARAM_INVALID。
+- named engine 仅 hixl_cs 引擎支持。
+  <!-- npu="910b" id88 -->
+  - Atlas A2系列产品：需通过 EnableUbMem/LocalCommRes(1.3)/protocol_desc/BufferPool=0:0 选中 hixl_cs；若依赖自动生成 endpoint，local_engine 仍需为 IP（此时请使用 ip:port 格式）。
+  <!-- end id88 -->
+
+## ImportRemoteMD
+
+**功能说明**
+
+导入远端引擎元数据并建立或复用链路，使本端可访问对端注册的内存；需要重新同步远端内存时断链重建（后续版本将支持活链路增量导入）。
+
+**函数原型**
+
+```cpp
+  Status ImportRemoteMD(const AscendString &md, AscendString &remote_engine, const ImportArgs &import_args = {});
+```
+
+**参数说明**
+
+| 参数名称 | 输入/输出 | 取值说明 |
+| --- | --- | --- |
+| md | 输入 | 远端通过 ExportLocalMD 导出的元数据。 |
+| remote_engine | 输出 | 解析出的远端引擎名，后续传输以其为目标。 |
+| import_args | 输入 | 预留扩展参数，当前不做校验，缺省即可。 |
+
+**调用示例**
+
+```cpp
+  // engineB 导入 engineA 的元数据 md 后直接传输
+  hixl::AscendString remote_engine;
+  Status ret = engineB.ImportRemoteMD(md, remote_engine);
+  hixl::TransferOpDesc desc{local_addr, remote_addr, len};
+  ret = engineB.TransferSync(remote_engine, hixl::WRITE, {desc}, 3000);
+```
+
+**返回值说明**
+
+- SUCCESS：成功。
+- PARAM_INVALID：参数错误，详见约束说明。
+- 其他：失败，返回相应错误码。
+
+**约束说明**
+
+- 需先调用 Initialize；调用方需自行保证本接口与 Connect/Disconnect 不在同一引擎上并发调用，不建议与 Finalize 并发调用。
+- 不暴露超时参数，内部建链超时由 `connect_config.timeout` 配置，未配置时为 3000 ms。
+- md 非法、缺字段或与自身元数据自导入时返回 PARAM_INVALID；未知字段忽略（前向兼容），version 须为 `1.0`；链路存活时引擎 listen_info 与链路拨号地址不一致（含首次导入前已按该引擎名建链的情况）返回 PARAM_INVALID，需先 Disconnect 清理旧链路，再 ImportRemoteMD 新 md 恢复。
+- md 长度不超过 1 MB，`mem` 条目数不超过 4096，`engine_name` 须满足引擎名规则（ip:port 地址形式，或不含 ':'、'/'、空格、制表符及控制字符的 1~255 字节名字）；不满足时返回 PARAM_INVALID。
+- 链路存活且 md 的 listen_info、mem 均未变化、链路建立后本端未注册新内存时，本接口直接返回 SUCCESS，不重建链路，在途传输不受影响；否则（mem 变化、建链后本端注册了新内存）断链重连（只重建传输通道，已注册内存保留；本端增量已在注册时推送到链路）并重新同步远端内存；链路有未完成的在途异步传输（或处于链路池占用中）时返回 `FAILED`、不重建链路、不中断在途任务，待其到达终态后重新调用。mem 按集合比较，与条目顺序无关。
+- 链路已失效时（如对端重启后换了地址），本接口会先清理该失效链路，再按新 md 重建，无需手动 Disconnect；正在传输或建链中的链路视为存活。
+- 导入的元数据保留至引擎 Finalize；对端持续使用新引擎名（如带序号滚动重启）时保留的元数据不断累积，长跑进程需控制引擎生命周期。
+- 对端注册或注销内存后，需由对端重新调用 ExportLocalMD 并重新分发 md；否则本端无法感知变化，对其新内存的传输在提交时返回 PARAM_INVALID（memory is not registered）。
+- named engine名字规则：不含':'、'/'、空格、制表符及控制字符，长度1~255字节；含':'的非地址字符串会被拒绝（防止地址笔误静默变引擎名）。
+- named engine 仅 hixl_cs 引擎支持。
+  <!-- npu="910b" id87 -->
+  - Atlas A2系列产品：需通过 EnableUbMem/LocalCommRes(1.3)/protocol_desc/BufferPool=0:0 选中 hixl_cs；若依赖自动生成 endpoint，local_engine 仍需为 IP（此时请使用 ip:port 格式）。
+  <!-- end id87 -->
+- 后续传输使用本接口返回的 remote_engine 作为目标引擎标识。

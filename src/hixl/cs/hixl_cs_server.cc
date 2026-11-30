@@ -830,6 +830,11 @@ Status HixlCSServer::ExportMem(const CtrlMsgPluginPtr &connection, const char *m
   return SUCCESS;
 }
 
+Status HixlCSServer::GetListenPort(uint32_t &port) const {
+  port = listener_.joinable() ? port_ : 0U;
+  return SUCCESS;
+}
+
 Status HixlCSServer::Listen(uint32_t backlog) {
   auto ctx_guard = GetContextGuard();
   (void)ctx_guard;
@@ -841,6 +846,7 @@ Status HixlCSServer::Listen(uint32_t backlog) {
   HIXL_DISMISSABLE_GUARD(close_connection, ([this]() { (void)listener_connection_->Close(); }));
   HIXL_CHK_STATUS_RET(listener_connection_->AddToEpoll(epoll_fd_), "Failed to register listener with epoll");
   HIXL_DISMISS_GUARD(close_connection);
+  port_ = listener_connection_->GetListenPort();
   HIXL_EVENT("[HixlServer] start to listen on %s:%u", ip_.c_str(), port_);
   listener_running_ = true;
   listener_ = std::thread([this]() {
