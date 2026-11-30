@@ -11,7 +11,7 @@
 - Atlas A3 products: Supported
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 inference products/Atlas A2 training products: Supported
+- Atlas A2 products: Supported
 <!-- end id3 -->
 
 Note:

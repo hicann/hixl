@@ -9,7 +9,7 @@
 - Atlas A3系列产品：支持
 <!-- end id2 -->
 <!-- npu="910b" id3 -->
-- Atlas A2 推理系列产品/Atlas A2 训练系列产品：支持
+- Atlas A2系列产品：支持
 <!-- end id3 -->
 
 <!-- npu="910b" id8 -->
