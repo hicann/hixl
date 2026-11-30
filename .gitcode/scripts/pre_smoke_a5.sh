@@ -35,8 +35,25 @@ copy_log_dir() {
   echo "packed logs from ${src}"
 }
 
+# One object per run. The upload step keeps the archive file name, so a fixed
+# slog.tar.gz is replaced by the next pipeline on the same PR.
+slog_archive_name() {
+  local target="${SMOKE_TARGET:-A5}"
+  local run_id="${ATOMGIT_RUN_ID:-${GITHUB_RUN_ID:-${ATOMGIT_RUN_NUMBER:-${GITHUB_RUN_NUMBER:-noid}}}}"
+  local attempt="${ATOMGIT_RUN_ATTEMPT:-${GITHUB_RUN_ATTEMPT:-}}"
+  local stamp
+  stamp="$(date -u +%Y%m%dT%H%M%S%NZ)-$$"
+  if [ -n "${attempt}" ]; then
+    run_id="${run_id}-${attempt}"
+  fi
+  target="$(printf '%s' "${target}" | tr -c 'A-Za-z0-9._-' '_')"
+  run_id="$(printf '%s' "${run_id}" | tr -c 'A-Za-z0-9._-' '_')"
+  printf 'slog-%s-%s-%s.tar.gz' "${target}" "${run_id}" "${stamp}"
+}
+
 package_logs() {
   local stage="${WORKSPACE}/.slog_pack"
+  local archive
   rm -rf "${stage}"
   mkdir -p "${stage}"
   copy_log_dir "/root/ascend/log" "${stage}/root_ascend_log"
@@ -50,9 +67,11 @@ package_logs() {
     cp -a "${WORKSPACE}/run_test.log" "${stage}/run_test.log"
     echo "packed ${WORKSPACE}/run_test.log"
   fi
-  tar -zcf "${WORKSPACE}/slog.tar.gz" -C "${stage}" .
+  archive="$(slog_archive_name)"
+  rm -f "${WORKSPACE}/slog.tar.gz" "${WORKSPACE}/slog-"*.tar.gz
+  tar -zcf "${WORKSPACE}/${archive}" -C "${stage}" .
   rm -rf "${stage}"
-  echo "packed slog archive: ${WORKSPACE}/slog.tar.gz"
+  echo "packed slog archive: ${WORKSPACE}/${archive}"
 }
 
 on_exit() {
@@ -103,7 +122,7 @@ install_hixl_run "cann-hixl_linux-x86_64_ubuntu24.run"
 log "A5 smoke test cases not ready yet, skip running ..."
 
 # ==============================
-# 检查测试结果。日志在 EXIT 时打包，失败也会上传 slog.tar.gz。
+# 检查测试结果。日志在 EXIT 时打包，失败也会上传 slog-<target>-<run>-<time>.tar.gz。
 # ==============================
 log "checking test results ..."
 

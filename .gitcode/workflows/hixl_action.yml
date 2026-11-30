@@ -24,6 +24,7 @@ env:
   TARGET_BRANCH: ${{atomgit.base_ref}}
   SOURCE_BRANCH: ${{atomgit.head_ref}}
   obs_path: "${{ env.org_name }}/${{ env.repo_name }}/ci/package/${{ env.MERGE_ID }}"
+  # object-prefix must use these expressions. A shell export in the previous step is not visible there.
   obs_smoke_path_A2: "${{ env.obs_path }}/presmoke/2"
   obs_smoke_path_A3: "${{ env.obs_path }}/presmoke/3"
   obs_smoke_path_A5: "${{ env.obs_path }}/presmoke/5"
@@ -229,6 +230,7 @@ stages:
               export obs_path=${{ env.obs_path }}
               export repo_name=${{env.repo_name}}
               export pr_id=${{ env.MERGE_ID }}
+              export SMOKE_TARGET=A2
               export WORKSPACE=${{ steps.process_checkout.outputs.path }}
               bash ${{ steps.process_checkout.outputs.path }}/pre_smoke.sh
           - name: upload
@@ -238,7 +240,7 @@ stages:
               endpoint: "https://obs.cn-north-4.myhuaweicloud.com"
               bucket: "ascend-ci"
               artifact-path: "${{ steps.process_checkout.outputs.path }}/slog*.tar.gz"
-              object-prefix: ${obs_smoke_path}/plog/
+              object-prefix: ${{ env.obs_smoke_path_A2 }}/plog/
         if: env.TARGET_BRANCH == 'master'
         runs-on: ['self-hosted','npu=4','smoke=204']
         container:
@@ -286,6 +288,7 @@ stages:
               export obs_path=${{ env.obs_path }}
               export repo_name=${{env.repo_name}}
               export pr_id=${{ env.MERGE_ID }}
+              export SMOKE_TARGET=A3
               export WORKSPACE=${{ steps.process_checkout.outputs.path }}
               bash ${{ steps.process_checkout.outputs.path }}/pre_smoke.sh
           - name: upload
@@ -295,7 +298,7 @@ stages:
               endpoint: "https://obs.cn-north-4.myhuaweicloud.com"
               bucket: "ascend-ci"
               artifact-path: "${{ steps.process_checkout.outputs.path }}/slog*.tar.gz"
-              object-prefix: ${obs_smoke_path}/plog/
+              object-prefix: ${{ env.obs_smoke_path_A3 }}/plog/
         if: env.TARGET_BRANCH == 'master'
         runs-on: ['self-hosted','npu=4','smoke=301']
         container:
@@ -342,6 +345,7 @@ stages:
               export obs_path=${{ env.obs_path }}
               export repo_name=${{env.repo_name}}
               export pr_id=${{ env.MERGE_ID }}
+              export SMOKE_TARGET=A5
               export WORKSPACE=${{ steps.process_checkout.outputs.path }}
               bash ${{ steps.process_checkout.outputs.path }}/pre_smoke_a5.sh
           - name: upload
